@@ -1,0 +1,16 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'de.schulbuddy'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'de.schulbuddy'
+        minSdk 23
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+}

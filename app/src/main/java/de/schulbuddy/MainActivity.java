@@ -1,0 +1,804 @@
+package de.schulbuddy;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.util.AtomicFile;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final int PICK_IMAGE = 21;
+    private static final int BACKGROUND = Color.rgb(245, 247, 252);
+    private static final int TEXT = Color.rgb(30, 40, 61);
+    private static final int MUTED = Color.rgb(91, 103, 125);
+    private static final int BLUE = Color.rgb(52, 94, 195);
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final List<Note> notes = new ArrayList<>();
+    private SecureStorage secureStorage;
+    private File notesFile;
+    private LinearLayout noteList;
+    private String pendingSubject;
+    private String pendingGrade;
+    private AlertDialog progressDialog;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        secureStorage = new SecureStorage(this);
+        buildScreen();
+        File imageDirectory = new File(getFilesDir(), "notes");
+        if (!imageDirectory.exists() && !imageDirectory.mkdirs()) {
+            showError("Der geschützte Speicher konnte nicht angelegt werden.");
+            return;
+        }
+        notesFile = new File(getFilesDir(), "notes.enc");
+        try {
+            loadNotes();
+        } catch (Exception exception) {
+            showError("Deine lokal verschlüsselten Inhalte konnten nicht gelesen werden. "
+                    + "Sie wurden nicht überschrieben. " + exception.getMessage());
+        }
+        renderNotes();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            String subject = pendingSubject;
+            String grade = pendingGrade;
+            if (subject == null || grade == null) {
+                return;
+            }
+            showConsent(uri, subject, grade);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (progressDialog != null && progressDialog.isShowing()) {
+            progressDialog.dismiss();
+        }
+        executor.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void buildScreen() {
+        getWindow().setStatusBarColor(BACKGROUND);
+        getWindow().setNavigationBarColor(BACKGROUND);
+        int systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            systemUiVisibility |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        getWindow().getDecorView().setSystemUiVisibility(systemUiVisibility);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BACKGROUND);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        int sidePadding = dp(22);
+        page.setPadding(sidePadding, dp(24), sidePadding, dp(32));
+
+        TextView eyebrow = text("DEIN LERNPLATZ", 11, BLUE, true);
+        page.addView(eyebrow);
+        TextView title = text("Schulbuddy", 30, TEXT, true);
+        title.setPadding(0, dp(5), 0, dp(4));
+        page.addView(title);
+        TextView subtitle = text("Deine Hefteinträge. Dein Lernfortschritt.", 15, MUTED, false);
+        page.addView(subtitle);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setPadding(0, dp(18), 0, dp(14));
+        Button add = button("＋ Foto hinzufügen", BLUE, Color.WHITE);
+        actions.addView(add, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        add.setOnClickListener(view -> showNoteDetailsDialog());
+        Button settings = button("Gemini", Color.WHITE, BLUE);
+        LinearLayout.LayoutParams settingsParams =
+                new LinearLayout.LayoutParams(dp(96), dp(48));
+        settingsParams.setMarginStart(dp(10));
+        actions.addView(settings, settingsParams);
+        settings.setOnClickListener(view -> showApiKeyDialog());
+        page.addView(actions);
+
+        TextView privacy = text(
+                "Datenschutz: Bilder bleiben verschlüsselt auf diesem Gerät. Nur wenn du "
+                        + "„Analysieren“ wählst, wird das ausgewählte Foto an Google Gemini "
+                        + "übertragen. Bitte vorher Namen und andere persönliche Angaben prüfen.",
+                13, MUTED, false);
+        privacy.setPadding(dp(14), dp(12), dp(14), dp(12));
+        privacy.setBackground(rounded(Color.WHITE, dp(12)));
+        page.addView(privacy);
+
+        TextView libraryHeading = text("MEINE HEFTE", 12, MUTED, true);
+        libraryHeading.setPadding(0, dp(26), 0, dp(10));
+        page.addView(libraryHeading);
+        noteList = new LinearLayout(this);
+        noteList.setOrientation(LinearLayout.VERTICAL);
+        page.addView(noteList);
+        scroll.addView(page);
+        if (Build.VERSION.SDK_INT >= 35) {
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+                page.setPadding(sidePadding, dp(24) + insets.getSystemWindowInsetTop(),
+                        sidePadding, dp(32) + insets.getSystemWindowInsetBottom());
+                return insets;
+            });
+        }
+        setContentView(scroll);
+    }
+
+    private void showNoteDetailsDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(22), dp(8), dp(22), 0);
+        EditText subject = editField("Unterrichtsfach, z. B. Biologie");
+        subject.setSingleLine(true);
+        EditText grade = editField("Klassenstufe, z. B. 7");
+        grade.setSingleLine(true);
+        form.addView(subject);
+        form.addView(grade);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Neuer Hefteintrag")
+                .setMessage("Fach und Klassenstufe zuordnen.")
+                .setView(form)
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Foto auswählen", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String subjectText = subject.getText().toString().trim();
+                    String gradeText = grade.getText().toString().trim();
+                    if (subjectText.isEmpty() || gradeText.isEmpty()) {
+                        toast("Bitte Fach und Klassenstufe eintragen.");
+                        return;
+                    }
+                    pendingSubject = subjectText;
+                    pendingGrade = gradeText;
+                    dialog.dismiss();
+                    openImagePicker();
+                }));
+        dialog.show();
+    }
+
+    private void openImagePicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("image/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(intent, PICK_IMAGE);
+        } catch (ActivityNotFoundException exception) {
+            showError("Auf diesem Gerät ist keine Fotoauswahl verfügbar.");
+        }
+    }
+
+    private void showConsent(Uri uri, String subject, String grade) {
+        boolean hasApiKey;
+        try {
+            hasApiKey = secureStorage.getApiKey() != null;
+        } catch (Exception exception) {
+            showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
+                    + exception.getMessage());
+            return;
+        }
+        if (!hasApiKey) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Gemini einrichten")
+                    .setMessage("Um das Foto auszulesen und Stichwörter zu erstellen, "
+                            + "benötigst du einen Gemini-API-Schlüssel. "
+                            + "Das Foto wird erst nach deiner Bestätigung übertragen.")
+                    .setNegativeButton("Abbrechen", null)
+                    .setPositiveButton("Schlüssel einrichten",
+                            (dialog, which) -> showApiKeyDialog())
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Foto mit Gemini auslesen?")
+                .setMessage("Das ausgewählte Foto wird zur Texterkennung und groben "
+                        + "Indizierung über deine Gemini-Verbindung an Google übertragen. "
+                        + "Lokale Speicherung erfolgt verschlüsselt. Vermeide persönliche "
+                        + "Schülerdaten; prüfe Zugriffs- und Datenschutzregeln deiner Schule.")
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Analysieren", (dialog, which) ->
+                        startImageAnalysis(uri, subject, grade))
+                .show();
+    }
+
+    private void startImageAnalysis(Uri uri, String subject, String grade) {
+        final String apiKey;
+        try {
+            apiKey = secureStorage.getApiKey();
+        } catch (Exception exception) {
+            showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
+                    + exception.getMessage());
+            return;
+        }
+        if (apiKey == null || apiKey.isEmpty()) {
+            toast("Bitte zuerst in Gemini einen API-Schlüssel hinterlegen.");
+            return;
+        }
+        showProgress("Foto lesen und Inhalte indizieren …");
+        executor.execute(() -> {
+            try {
+                byte[] image = readAndResizeImage(uri);
+                JSONObject analysis = GeminiClient.analyze(image, apiKey, subject, grade);
+                String recognizedText = requiredAnalysisText(analysis, "recognizedText");
+                String summary = requiredAnalysisText(analysis, "summary");
+                String keywords = requiredAnalysisText(analysis, "keywords");
+                String id = UUID.randomUUID().toString();
+                String imageFile = id + ".enc";
+                File imageDirectory = new File(getFilesDir(), "notes");
+                writeEncrypted(new File(imageDirectory, imageFile), image);
+                Note note = new Note(id, subject, grade, System.currentTimeMillis(),
+                        imageFile, recognizedText, summary, keywords, new ArrayList<>());
+                notes.add(0, note);
+                try {
+                    saveNotes();
+                } catch (Exception exception) {
+                    notes.remove(note);
+                    new File(imageDirectory, imageFile).delete();
+                    throw exception;
+                }
+                runOnUiThread(() -> {
+                    hideProgress();
+                    renderNotes();
+                    toast("Texterkennung und Indizierung abgeschlossen.");
+                });
+            } catch (Exception exception) {
+                runOnUiThread(() -> {
+                    hideProgress();
+                    showError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
+                            + "wurde nicht gespeichert. " + usefulMessage(exception));
+                });
+            }
+        });
+    }
+
+    private void showApiKeyDialog() {
+        EditText keyInput = editField("Gemini-API-Schlüssel eingeben");
+        keyInput.setSingleLine(true);
+        keyInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        try {
+            String currentKey = secureStorage.getApiKey();
+            if (currentKey != null) {
+                keyInput.setHint("Gespeicherter Schlüssel ist verschlüsselt hinterlegt");
+            }
+        } catch (Exception exception) {
+            showError("Der gespeicherte API-Schlüssel ist nicht mehr lesbar. "
+                    + "Er kann neu gespeichert werden. " + exception.getMessage());
+        }
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(24), dp(8), dp(24), 0);
+        container.addView(keyInput);
+        TextView explanation = text(
+                "Der Schlüssel wird mit Android Keystore verschlüsselt auf diesem Gerät "
+                        + "gespeichert und nur direkt für Google Gemini verwendet. Der "
+                        + "Aufruf von Gemini erfolgt über das Internet; Google verarbeitet "
+                        + "übermittelte Inhalte nach den geltenden Google-Regeln. Verwende "
+                        + "einen für die Gemini API eingeschränkten Schlüssel. "
+                        + "Gemini-Schlüssel sind für mobile Apps nicht gegen Reverse "
+                        + "Engineering geschützt.",
+                12, MUTED, false);
+        explanation.setPadding(0, dp(12), 0, 0);
+        container.addView(explanation);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Gemini API-Schlüssel")
+                .setView(container)
+                .setNegativeButton("Abbrechen", null)
+                .setNeutralButton("Schlüssel löschen", null)
+                .setPositiveButton("Verschlüsselt speichern", null)
+                .create();
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+                try {
+                    secureStorage.setApiKey(null);
+                    keyInput.setText("");
+                    toast("API-Schlüssel von diesem Gerät entfernt.");
+                    dialog.dismiss();
+                } catch (Exception exception) {
+                    showError("API-Schlüssel konnte nicht gelöscht werden. "
+                            + usefulMessage(exception));
+                }
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                String key = keyInput.getText().toString().trim();
+                if (key.isEmpty()) {
+                    toast("Bitte einen Gemini-API-Schlüssel eingeben.");
+                    return;
+                }
+                try {
+                    secureStorage.setApiKey(key);
+                    keyInput.setText("");
+                    toast("API-Schlüssel sicher auf diesem Gerät gespeichert.");
+                    dialog.dismiss();
+                } catch (Exception exception) {
+                    showError("API-Schlüssel konnte nicht verschlüsselt gespeichert werden. "
+                            + usefulMessage(exception));
+                }
+            });
+        });
+        dialog.show();
+    }
+
+    private void generateExercises(Note note) {
+        EditText promptInput = editField(
+                "z. B. Erstelle mir 5 Multiple-Choice-Fragen zum Thema …");
+        promptInput.setMinLines(3);
+        promptInput.setMaxLines(5);
+        promptInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Übungsaufgaben · " + note.subject)
+                .setMessage("Beschreibe deine gewünschten Aufgaben. Gemini nutzt den "
+                        + "ausgelesenen Hefteintrag aus deinem privaten Gerätespeicher.")
+                .setView(promptInput)
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Aufgaben erstellen", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String prompt = promptInput.getText().toString().trim();
+                    if (prompt.isEmpty()) {
+                        toast("Bitte beschreiben, welche Aufgaben du möchtest.");
+                        return;
+                    }
+                    dialog.dismiss();
+                    startExerciseGeneration(note, prompt);
+                }));
+        dialog.show();
+    }
+
+    private void startExerciseGeneration(Note note, String prompt) {
+        final String apiKey;
+        try {
+            apiKey = secureStorage.getApiKey();
+        } catch (Exception exception) {
+            showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
+                    + usefulMessage(exception));
+            return;
+        }
+        if (apiKey == null || apiKey.isEmpty()) {
+            showApiKeyDialog();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Lernstoff an Gemini übermitteln?")
+                .setMessage("Der ausgelesene Hefteintrag und dein Aufgabenwunsch "
+                        + "werden für die Übungserstellung an Google Gemini gesendet.")
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Aufgaben erstellen", (dialog, which) -> {
+                    showProgress("Übungsaufgaben werden erstellt …");
+                    executor.execute(() -> {
+                        try {
+                            String result = GeminiClient.generateExercises(note, prompt, apiKey);
+                            note.exercises.add(new Note.Exercise(
+                                    prompt, result, System.currentTimeMillis()));
+                            try {
+                                saveNotes();
+                            } catch (Exception exception) {
+                                note.exercises.remove(note.exercises.size() - 1);
+                                throw exception;
+                            }
+                            runOnUiThread(() -> {
+                                hideProgress();
+                                renderNotes();
+                                showContentDialog("Deine Übungsaufgaben", result);
+                            });
+                        } catch (Exception exception) {
+                            runOnUiThread(() -> {
+                                hideProgress();
+                                showError("Übungsaufgaben konnten nicht erstellt werden. "
+                                        + usefulMessage(exception));
+                            });
+                        }
+                    });
+                })
+                .show();
+    }
+
+    private void renderNotes() {
+        if (noteList == null) {
+            return;
+        }
+        noteList.removeAllViews();
+        if (notes.isEmpty()) {
+            TextView empty = text(
+                    "Noch keine Hefteinträge. Füge ein Foto hinzu und ordne es "
+                            + "einem Fach und einer Klassenstufe zu.",
+                    14, MUTED, false);
+            empty.setPadding(dp(16), dp(18), dp(16), dp(18));
+            empty.setBackground(rounded(Color.WHITE, dp(14)));
+            noteList.addView(empty);
+            return;
+        }
+        for (Note note : new ArrayList<>(notes)) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(16), dp(16), dp(16), dp(14));
+            card.setBackground(rounded(Color.WHITE, dp(16)));
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardParams.bottomMargin = dp(12);
+            noteList.addView(card, cardParams);
+
+            LinearLayout heading = new LinearLayout(this);
+            heading.setOrientation(LinearLayout.HORIZONTAL);
+            heading.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = text(note.subject, 18, TEXT, true);
+            heading.addView(title, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            Button delete = button("Löschen", Color.rgb(249, 239, 238),
+                    Color.rgb(161, 52, 51));
+            heading.addView(delete, new LinearLayout.LayoutParams(dp(88), dp(40)));
+            delete.setOnClickListener(view -> confirmDelete(note));
+            card.addView(heading);
+            TextView metadata = text("Klasse " + note.grade + " · "
+                    + DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.GERMANY)
+                    .format(new Date(note.createdAt)), 12, MUTED, false);
+            metadata.setPadding(0, dp(4), 0, dp(10));
+            card.addView(metadata);
+
+            try {
+                ImageView photo = new ImageView(this);
+                photo.setImageBitmap(readStoredThumbnail(note.imageFile));
+                photo.setContentDescription("Verschlüsselt gespeichertes Hefteintragsfoto");
+                photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                photo.setBackground(rounded(BACKGROUND, dp(10)));
+                card.addView(photo, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
+            } catch (Exception exception) {
+                TextView missing = text("Foto konnte nicht entschlüsselt werden. "
+                        + usefulMessage(exception), 12, MUTED, false);
+                card.addView(missing);
+            }
+
+            TextView summary = text(note.summary, 14, TEXT, false);
+            summary.setPadding(0, dp(10), 0, dp(4));
+            card.addView(summary);
+            TextView keywords = text(note.keywords, 12, BLUE, true);
+            keywords.setPadding(0, dp(4), 0, dp(8));
+            card.addView(keywords);
+            TextView showText = clickableText("Erkannten Text anzeigen",
+                    view -> showContentDialog("Erkannter Hefteintrag", note.recognizedText));
+            card.addView(showText);
+
+            Button exercise = button(
+                    note.exercises.isEmpty() ? "Übungsaufgaben erstellen"
+                            : "Weitere Übungsaufgaben erstellen",
+                    BLUE, Color.WHITE);
+            LinearLayout.LayoutParams exerciseParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+            exerciseParams.topMargin = dp(10);
+            card.addView(exercise, exerciseParams);
+            exercise.setOnClickListener(view -> generateExercises(note));
+            for (int i = note.exercises.size() - 1; i >= 0; i--) {
+                Note.Exercise saved = note.exercises.get(i);
+                TextView result = clickableText("Übungsaufgaben ansehen · "
+                                + DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.GERMANY)
+                                .format(new Date(saved.createdAt)),
+                        view -> showContentDialog("Deine Übungsaufgaben", saved.text));
+                result.setPadding(0, dp(10), 0, 0);
+                card.addView(result);
+            }
+        }
+    }
+
+    private void confirmDelete(Note note) {
+        new AlertDialog.Builder(this)
+                .setTitle("Hefteintrag löschen?")
+                .setMessage("Foto, erkannter Text und Übungsaufgaben werden von diesem "
+                        + "Gerät gelöscht.")
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Löschen", (dialog, which) -> {
+                    notes.remove(note);
+                    try {
+                        saveNotes();
+                        File image = new File(new File(getFilesDir(), "notes"), note.imageFile);
+                        if (image.exists() && !image.delete()) {
+                            toast("Der Hefteintrag wurde gelöscht, aber die verschlüsselte "
+                                    + "Bilddatei konnte nicht entfernt werden.");
+                        }
+                        renderNotes();
+                    } catch (Exception exception) {
+                        notes.add(note);
+                        showError("Hefteintrag konnte nicht zuverlässig gelöscht werden. "
+                                + usefulMessage(exception));
+                    }
+                })
+                .show();
+    }
+
+    private byte[] readAndResizeImage(Uri uri) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) {
+                throw new IllegalStateException("Das Foto kann nicht geöffnet werden.");
+            }
+            BitmapFactory.decodeStream(input, null, bounds);
+        }
+        if (bounds.outWidth < 1 || bounds.outHeight < 1
+                || (long) bounds.outWidth * bounds.outHeight > 200_000_000L) {
+            throw new IllegalArgumentException("Dieses Foto ist beschädigt oder zu groß.");
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 1;
+        while (bounds.outWidth / options.inSampleSize > 1440
+                || bounds.outHeight / options.inSampleSize > 1440) {
+            options.inSampleSize *= 2;
+        }
+        Bitmap bitmap;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) {
+                throw new IllegalStateException("Das Foto kann nicht erneut geöffnet werden.");
+            }
+            bitmap = BitmapFactory.decodeStream(input, null, options);
+        }
+        if (bitmap == null) {
+            throw new IllegalArgumentException("Dieses Fotoformat kann nicht gelesen werden.");
+        }
+        try {
+            int maxDimension = Math.max(bitmap.getWidth(), bitmap.getHeight());
+            if (maxDimension > 1440) {
+                float scale = 1440f / maxDimension;
+                int width = Math.max(1, Math.round(bitmap.getWidth() * scale));
+                int height = Math.max(1, Math.round(bitmap.getHeight() * scale));
+                Bitmap resized = Bitmap.createScaledBitmap(bitmap, width, height, true);
+                if (resized != bitmap) {
+                    bitmap.recycle();
+                    bitmap = resized;
+                }
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output);
+            byte[] bytes = output.toByteArray();
+            if (bytes.length > 4_000_000) {
+                throw new IllegalArgumentException("Das Foto ist auch nach der Verkleinerung "
+                        + "zu groß. Bitte ein kleineres Foto auswählen.");
+            }
+            return bytes;
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private Bitmap readStoredThumbnail(String imageFile) throws Exception {
+        File file = new File(new File(getFilesDir(), "notes"), imageFile);
+        byte[] encrypted;
+        try (InputStream input = new AtomicFile(file).openRead()) {
+            encrypted = readLocalFile(input);
+        }
+        byte[] jpeg = secureStorage.decryptContent(encrypted);
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 3;
+        Bitmap bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, options);
+        if (bitmap == null) {
+            throw new IllegalStateException("Das Foto ist beschädigt.");
+        }
+        return bitmap;
+    }
+
+    private void loadNotes() throws Exception {
+        if (!notesFile.exists()) {
+            return;
+        }
+        byte[] encrypted;
+        try (InputStream input = new AtomicFile(notesFile).openRead()) {
+            encrypted = readLocalFile(input);
+        }
+        byte[] plaintext = secureStorage.decryptContent(encrypted);
+        JSONObject document = new JSONObject(new String(plaintext, StandardCharsets.UTF_8));
+        JSONArray entries = document.getJSONArray("notes");
+        List<Note> loaded = new ArrayList<>();
+        for (int i = 0; i < entries.length(); i++) {
+            loaded.add(Note.fromJson(entries.getJSONObject(i)));
+        }
+        notes.clear();
+        notes.addAll(loaded);
+    }
+
+    private void saveNotes() throws Exception {
+        JSONArray entries = new JSONArray();
+        for (Note note : notes) {
+            entries.put(note.toJson());
+        }
+        byte[] plaintext = new JSONObject()
+                .put("version", 1)
+                .put("notes", entries)
+                .toString()
+                .getBytes(StandardCharsets.UTF_8);
+        writeEncrypted(notesFile, plaintext);
+    }
+
+    private void writeEncrypted(File destination, byte[] plaintext) throws Exception {
+        byte[] encrypted = secureStorage.encryptContent(plaintext);
+        AtomicFile atomicFile = new AtomicFile(destination);
+        FileOutputStream output = atomicFile.startWrite();
+        try {
+            output.write(encrypted);
+            atomicFile.finishWrite(output);
+        } catch (Exception exception) {
+            atomicFile.failWrite(output);
+            throw exception;
+        }
+    }
+
+    private byte[] readLocalFile(InputStream input) throws Exception {
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int offset = 0;
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                offset += count;
+                if (offset > 8_000_000) {
+                    throw new IllegalStateException("Die lokal gespeicherte Datei ist "
+                            + "zu groß oder beschädigt.");
+                }
+                output.write(buffer, 0, count);
+            }
+            if (offset == 0) {
+                throw new IllegalStateException("Die lokal gespeicherte Datei ist beschädigt.");
+            }
+            return output.toByteArray();
+        }
+    }
+
+    private static String requiredAnalysisText(JSONObject analysis, String name)
+            throws Exception {
+        String value = analysis.optString(name, "").trim();
+        if (value.isEmpty()) {
+            throw new IllegalStateException("Gemini hat das Feld „" + name
+                    + "“ nicht ausgefüllt. Das Foto wurde nicht gespeichert.");
+        }
+        return value;
+    }
+
+    private void showContentDialog(String title, String content) {
+        TextView body = text(content, 15, TEXT, false);
+        body.setPadding(dp(20), dp(14), dp(20), dp(16));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(scroll)
+                .setPositiveButton("Schließen", null)
+                .show();
+    }
+
+    private void showProgress(String message) {
+        ProgressBar spinner = new ProgressBar(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(36), dp(22), dp(36), dp(22));
+        content.addView(spinner, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        progressDialog = new AlertDialog.Builder(this)
+                .setTitle("Schulbuddy")
+                .setMessage(message)
+                .setView(content)
+                .create();
+        progressDialog.setCancelable(false);
+        progressDialog.setCanceledOnTouchOutside(false);
+        progressDialog.show();
+    }
+
+    private void hideProgress() {
+        if (progressDialog != null && progressDialog.isShowing()) {
+            progressDialog.dismiss();
+        }
+    }
+
+    private void showError(String message) {
+        new AlertDialog.Builder(this)
+                .setTitle("Schulbuddy")
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    private static String usefulMessage(Exception exception) {
+        String message = exception.getMessage();
+        if (message == null || message.trim().isEmpty()) {
+            return "Bitte prüfe deine Verbindung und den Gemini-API-Schlüssel.";
+        }
+        return message.length() > 400 ? message.substring(0, 400) + "…" : message;
+    }
+
+    private TextView clickableText(String value, View.OnClickListener onClick) {
+        TextView view = text(value, 13, BLUE, true);
+        view.setClickable(true);
+        view.setOnClickListener(onClick);
+        return view;
+    }
+
+    private EditText editField(String hint) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        field.setPadding(dp(10), dp(8), dp(10), dp(8));
+        return field;
+    }
+
+    private TextView text(String value, int sizeSp, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        view.setTextColor(color);
+        if (bold) {
+            view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        }
+        return view;
+    }
+
+    private Button button(String label, int background, int foreground) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        button.setTextColor(foreground);
+        button.setAllCaps(false);
+        button.setBackground(rounded(background, dp(12)));
+        return button;
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        return drawable;
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+}
