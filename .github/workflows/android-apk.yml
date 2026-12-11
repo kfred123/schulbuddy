@@ -2,6 +2,7 @@ name: Android APK
 
 on:
   push:
+    branches: ['**']
 
 permissions:
   contents: read
@@ -86,3 +87,44 @@ jobs:
           path: ${{ runner.temp }}/schulbuddy.apk
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    name: Update current beta
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: current-beta-release
+      cancel-in-progress: false
+    steps:
+      - name: Download signed APK
+        uses: actions/download-artifact@v4
+        with:
+          name: schulbuddy-apk-${{ github.sha }}
+          path: ${{ runner.temp }}/beta
+
+      - name: Publish current beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+          BUILD_BRANCH: ${{ github.ref_name }}
+          BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/beta-notes.md"
+          printf 'Signierte APK zum direkten Installieren auf Android.\n\nBranch: `%s`\n\nCommit: `%s`\n\n[Build ansehen](%s)\n' \
+            "$BUILD_BRANCH" "$BUILD_SHA" "$BUILD_URL" > "$NOTES"
+          RELEASE_ID="$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == "beta") | .id')"
+          if [ -z "$RELEASE_ID" ]; then
+            gh release create beta "$RUNNER_TEMP/beta/schulbuddy.apk" \
+              --target "$BUILD_SHA" --title "Aktuelle Beta" \
+              --prerelease --latest=false --notes-file "$NOTES"
+          else
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/beta" \
+              -f sha="$BUILD_SHA" -F force=true
+            gh release upload beta "$RUNNER_TEMP/beta/schulbuddy.apk" --clobber
+            gh release edit beta --title "Aktuelle Beta" \
+              --prerelease --latest=false --notes-file "$NOTES"
+          fi

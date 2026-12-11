@@ -31,8 +31,11 @@ Linux/macOS: Statt `.\gradlew.bat` das Shell-Skript `./gradlew` verwenden.
 ## Signierte APK für Android
 
 Der Workflow `Android APK` baut bei jedem Push eine APK und signiert sie mit
-demselben Schlüssel. Die signierte APK steht anschließend 30 Tage als
-GitHub-Actions-Artefakt zum Download bereit. Der Signatur-Job führt keinen
+demselben Schlüssel. Jeder erfolgreich veröffentlichte Build aktualisiert das
+Prerelease **Aktuelle Beta** mit einer direkt herunterladbaren `schulbuddy.apk`.
+Alle Branches teilen sich dieses Release; Branch, Commit und Build-Link stehen
+in der Release-Beschreibung. Zusätzlich bleibt die APK 30 Tage als
+GitHub-Actions-Artefakt verfügbar. Der Signatur-Job führt keinen
 Code aus dem Build aus. Auf Forks muss der Workflow separat eingerichtet werden.
 
 ### Einmalige Einrichtung
@@ -57,10 +60,13 @@ Code aus dem Build aus. Auf Forks muss der Workflow separat eingerichtet werden.
    - `ANDROID_KEY_ALIAS`: `schulbuddy-upload` oder der beim Erzeugen gewählte Alias
    - `ANDROID_KEY_PASSWORD`: Passwort des Schlüssels
 
-3. Öffne nach einem Push auf GitHub **Actions > Android APK**, wähle den Lauf
-   und lade unter **Artifacts** `schulbuddy-apk-...` herunter. Entpacke die
-   ZIP-Datei auf dem Smartphone und installiere `schulbuddy.apk`; Android kann
-   hierfür die Erlaubnis zur Installation aus dieser Quelle verlangen.
+3. Öffne auf dem Smartphone [Releases > Aktuelle Beta](https://github.com/kfred123/schulbuddy/releases/tag/beta)
+   und lade unter **Assets** `schulbuddy.apk` herunter. Installiere die APK direkt,
+   ohne eine ZIP-Datei zu entpacken. Falls der Download in der GitHub-App nicht
+   funktioniert, öffne die Seite im Browser. Android kann hierfür die Erlaubnis
+   zur Installation aus dieser Quelle verlangen. Das Release entsteht nach dem
+   ersten erfolgreichen Workflow-Lauf. Einzelne Builds bleiben zusätzlich unter
+   **Actions > Android APK > Lauf > Artifacts** verfügbar.
 
 Eine bereits installierte App mit derselben Paket-ID, aber anderer Signatur,
 kann nicht aktualisiert werden. Eine Deinstallation löscht ihre lokalen Daten.
