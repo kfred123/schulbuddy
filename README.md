@@ -28,6 +28,46 @@ Windows:
 
 Linux/macOS: Statt `.\gradlew.bat` das Shell-Skript `./gradlew` verwenden.
 
+## Signierte APK für Android
+
+Der Workflow `Android APK` baut bei jedem Push eine APK und signiert sie mit
+demselben Schlüssel. Die signierte APK steht anschließend 30 Tage als
+GitHub-Actions-Artefakt zum Download bereit. Der Signatur-Job führt keinen
+Code aus dem Build aus. Auf Forks muss der Workflow separat eingerichtet werden.
+
+### Einmalige Einrichtung
+
+1. Falls noch kein Schlüssel existiert, erstelle lokal einen Signaturschlüssel:
+
+   ```shell
+   keytool -genkeypair -v -keystore schulbuddy-upload.jks -alias schulbuddy-upload -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+   Ein bereits erstellter Upload-Schlüssel kann ebenfalls verwendet werden.
+   Sichere die Keystore-Datei und ihre Passwörter dauerhaft und committe sie nie.
+   Ein anderer Schlüssel verhindert Updates bestehender Installationen.
+
+2. Lege in den GitHub-Repository-Einstellungen unter **Settings > Secrets and
+   variables > Actions** diese Repository-Secrets an:
+
+   - `ANDROID_KEYSTORE_BASE64`: Base64-Inhalt von `schulbuddy-upload.jks`
+     (unter Windows z. B. mit
+     `[Convert]::ToBase64String([IO.File]::ReadAllBytes("schulbuddy-upload.jks"))`)
+   - `ANDROID_KEYSTORE_PASSWORD`: Keystore-Passwort
+   - `ANDROID_KEY_ALIAS`: `schulbuddy-upload` oder der beim Erzeugen gewählte Alias
+   - `ANDROID_KEY_PASSWORD`: Passwort des Schlüssels
+
+3. Öffne nach einem Push auf GitHub **Actions > Android APK**, wähle den Lauf
+   und lade unter **Artifacts** `schulbuddy-apk-...` herunter. Entpacke die
+   ZIP-Datei auf dem Smartphone und installiere `schulbuddy.apk`; Android kann
+   hierfür die Erlaubnis zur Installation aus dieser Quelle verlangen.
+
+Eine bereits installierte App mit derselben Paket-ID, aber anderer Signatur,
+kann nicht aktualisiert werden. Eine Deinstallation löscht ihre lokalen Daten.
+Das gilt insbesondere für lokal erstellte Debug-Builds und gegebenenfalls für
+Play-Installationen. Ein höherer bereits installierter `versionCode` verhindert
+ebenfalls die Installation als Update.
+
 ## Datenschutz und Grenzen
 
 Der Nutzer hinterlegt seinen eigenen Gemini-API-Schlüssel. Die verschlüsselte Speicherung
