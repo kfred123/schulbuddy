@@ -130,14 +130,16 @@ jobs:
         run: |
           set -euo pipefail
           NOTES="$RUNNER_TEMP/beta-notes.md"
-          printf 'Signierte APK zum direkten Installieren auf Android.\n\nBranch: `%s`\n\nCommit: `%s`\n\n[Build ansehen](%s)\n' \
-            "$BUILD_BRANCH" "$BUILD_SHA" "$BUILD_URL" > "$NOTES"
+          UPDATED_AT="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          TITLE="Aktuelle Beta (Stand: $UPDATED_AT)"
+          printf 'Signierte APK zum direkten Installieren auf Android.\n\nAktualisiert: `%s`\n\nBranch: `%s`\n\nCommit: `%s`\n\n[Build ansehen](%s)\n' \
+            "$UPDATED_AT" "$BUILD_BRANCH" "$BUILD_SHA" "$BUILD_URL" > "$NOTES"
           RELEASE_ID="$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == "beta") | .id')"
           if [ -z "$RELEASE_ID" ]; then
             gh release create beta \
               "$RUNNER_TEMP/beta/schulbuddy.apk" \
               "$RUNNER_TEMP/beta/schulbuddy-nano.apk" \
-              --target "$BUILD_SHA" --title "Aktuelle Beta" \
+              --target "$BUILD_SHA" --title "$TITLE" \
               --prerelease --latest=false --notes-file "$NOTES"
           else
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/beta" \
@@ -145,6 +147,6 @@ jobs:
             gh release upload beta \
               "$RUNNER_TEMP/beta/schulbuddy.apk" \
               "$RUNNER_TEMP/beta/schulbuddy-nano.apk" --clobber
-            gh release edit beta --title "Aktuelle Beta" \
+            gh release edit beta --title "$TITLE" \
               --prerelease --latest=false --notes-file "$NOTES"
           fi
