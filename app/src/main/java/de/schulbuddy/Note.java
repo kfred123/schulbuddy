@@ -44,6 +44,19 @@ final class Note {
         this.questionExtractionSource = questionExtractionSource;
     }
 
+    boolean hasCompletedQuestionExtraction() {
+        return QUESTION_STATUS_COMPLETE.equals(questionExtractionStatus);
+    }
+
+    void updateRecognizedText(String text) {
+        if (!recognizedText.equals(text)) {
+            recognizedText = text;
+            questions.clear();
+            questionExtractionStatus = QUESTION_STATUS_NOT_RUN;
+            questionExtractionSource = "";
+        }
+    }
+
     JSONObject toJson() throws JSONException {
         JSONArray exerciseArray = new JSONArray();
         for (Exercise exercise : exercises) {

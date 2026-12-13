@@ -1,16 +1,16 @@
 package de.schulbuddy;
 
+import com.google.common.util.concurrent.ListenableFuture;
 import com.google.mlkit.genai.common.DownloadCallback;
 import com.google.mlkit.genai.common.FeatureStatus;
 import com.google.mlkit.genai.common.GenAiException;
-import com.google.mlkit.genai.prompt.GenerateContentResponse;
 import com.google.mlkit.genai.prompt.Generation;
+import com.google.mlkit.genai.prompt.GenerativeModel;
 import com.google.mlkit.genai.prompt.java.GenerativeModelFutures;
 
-import java.util.List;
-import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
 
 final class QuestionExtraction {
     private QuestionExtraction() {
@@ -21,59 +21,23 @@ final class QuestionExtraction {
     }
 
     static void checkStatus(Executor executor, QuestionExtractionCallbacks.Status callback) {
-        try {
-            com.google.common.util.concurrent.ListenableFuture<Integer> future =
-                    model().checkStatus();
-            future.addListener(() -> {
-                try {
-                    callback.onResult(mapStatus(future.get()), null);
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                    callback.onResult(QuestionModelStatus.UNAVAILABLE, exception);
-                } catch (ExecutionException exception) {
-                    callback.onResult(QuestionModelStatus.UNAVAILABLE, cause(exception));
-                }
-            }, executor);
-        } catch (RuntimeException exception) {
-            executor.execute(() -> callback.onResult(
-                    QuestionModelStatus.UNAVAILABLE, exception));
-        }
+        run(executor, model -> mapStatus(await(model.checkStatus())), callback::onResult);
     }
 
     static void download(Executor executor, QuestionExtractionCallbacks.Download callback) {
-        AtomicBoolean completed = new AtomicBoolean();
-        try {
-            com.google.common.util.concurrent.ListenableFuture<Void> future =
-                    model().download(new DownloadCallback() {
-                        @Override
-                        public void onDownloadFailed(GenAiException exception) {
-                            if (completed.compareAndSet(false, true)) {
-                                executor.execute(() -> callback.onComplete(exception));
-                            }
-                        }
-                    });
-            future.addListener(() -> {
-                try {
-                    future.get();
-                    if (completed.compareAndSet(false, true)) {
-                        callback.onComplete(null);
-                    }
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                    if (completed.compareAndSet(false, true)) {
-                        callback.onComplete(exception);
-                    }
-                } catch (ExecutionException exception) {
-                    if (completed.compareAndSet(false, true)) {
-                        callback.onComplete(cause(exception));
-                    }
+        run(executor, model -> {
+            AtomicReference<GenAiException> failure = new AtomicReference<>();
+            await(model.download(new DownloadCallback() {
+                @Override
+                public void onDownloadFailed(GenAiException exception) {
+                    failure.set(exception);
                 }
-            }, executor);
-        } catch (RuntimeException exception) {
-            if (completed.compareAndSet(false, true)) {
-                executor.execute(() -> callback.onComplete(exception));
+            }));
+            if (failure.get() != null) {
+                throw failure.get();
             }
-        }
+            return null;
+        }, (result, error) -> callback.onComplete(error));
     }
 
     static void extract(String text, Executor executor,
@@ -85,28 +49,41 @@ final class QuestionExtraction {
                 + "Wert ein Array wörtlicher Textausschnitte in Dokumentreihenfolge ist. "
                 + "Wenn keine passende Aufgabe vorkommt, gib ein leeres Array zurück.\n"
                 + "Schultext:\n" + text;
-        try {
-            com.google.common.util.concurrent.ListenableFuture<GenerateContentResponse> future =
-                    model().generateContent(prompt);
-            future.addListener(() -> {
-                try {
-                    String response = future.get().getCandidates().get(0).getText();
-                    List<Note.Question> questions = QuestionParser.parse(response, text);
-                    callback.onComplete(questions, null);
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                    callback.onComplete(null, exception);
-                } catch (ExecutionException | org.json.JSONException | RuntimeException exception) {
-                    callback.onComplete(null, cause(exception));
-                }
-            }, executor);
-        } catch (RuntimeException exception) {
-            executor.execute(() -> callback.onComplete(null, exception));
-        }
+        run(executor, model -> {
+            String response = await(model.generateContent(prompt)).getCandidates().get(0).getText();
+            return QuestionParser.parse(response, text);
+        }, callback::onComplete);
     }
 
-    private static GenerativeModelFutures model() {
-        return GenerativeModelFutures.from(Generation.INSTANCE.getClient());
+    private static <T> void run(Executor executor, ModelAction<T> action, Completion<T> complete) {
+        executor.execute(() -> {
+            T value;
+            try {
+                GenerativeModel model = Generation.INSTANCE.getClient();
+                try {
+                    value = action.run(GenerativeModelFutures.from(model));
+                } finally {
+                    model.close();
+                }
+            } catch (Exception exception) {
+                complete.accept(null, exception);
+                return;
+            }
+            complete.accept(value, null);
+        });
+    }
+
+    private static <T> T await(ListenableFuture<T> future) throws Exception {
+        try {
+            return future.get();
+        } catch (InterruptedException exception) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw exception;
+        } catch (ExecutionException exception) {
+            Throwable cause = exception.getCause();
+            throw cause instanceof Exception ? (Exception) cause : exception;
+        }
     }
 
     private static QuestionModelStatus mapStatus(int status) {
@@ -122,8 +99,11 @@ final class QuestionExtraction {
         return QuestionModelStatus.UNAVAILABLE;
     }
 
-    private static Exception cause(Exception exception) {
-        Throwable cause = exception.getCause();
-        return cause instanceof Exception ? (Exception) cause : exception;
+    private interface ModelAction<T> {
+        T run(GenerativeModelFutures model) throws Exception;
+    }
+
+    private interface Completion<T> {
+        void accept(T value, Exception error);
     }
 }

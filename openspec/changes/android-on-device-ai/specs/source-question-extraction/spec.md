@@ -41,3 +41,11 @@ Schulbuddy MUST gültige Extraktionsergebnisse mit dem Hefteintrag verschlüssel
 #### Scenario: Notiz mit beiden Aufgabentypen
 - **WHEN** der Nutzer einen gespeicherten Hefteintrag mit extrahierten Fragen und separat erzeugten Übungen erneut öffnet
 - **THEN** erscheinen beide in getrennten Bereichen und die extrahierten Fragen zeigen weiterhin ihre Quellen
+
+#### Scenario: Erneute Fotoanalyse bei unverändertem Text
+- **WHEN** die erneute Fotoanalyse denselben erkannten Text liefert
+- **THEN** bleiben die gespeicherten Fragen und der abgeschlossene Extraktionsstatus unverändert
+
+#### Scenario: Erneute Fotoanalyse bei geändertem Text
+- **WHEN** die erneute Fotoanalyse einen anderen erkannten Text liefert
+- **THEN** zeigt Schulbuddy keine Fragen aus der alten Textfassung als Ergebnisse für die neue Fassung an
