@@ -17,9 +17,11 @@ final class Note {
     final String summary;
     final String keywords;
     final List<Exercise> exercises;
+    final List<QuizQuestion> quizQuestions;
 
     Note(String id, String subject, String grade, long createdAt, String imageFile,
-         String recognizedText, String summary, String keywords, List<Exercise> exercises) {
+         String recognizedText, String summary, String keywords, List<Exercise> exercises,
+         List<QuizQuestion> quizQuestions) {
         this.id = id;
         this.subject = subject;
         this.grade = grade;
@@ -29,6 +31,7 @@ final class Note {
         this.summary = summary;
         this.keywords = keywords;
         this.exercises = exercises;
+        this.quizQuestions = quizQuestions;
     }
 
     JSONObject toJson() throws JSONException {
@@ -39,6 +42,10 @@ final class Note {
                     .put("text", exercise.text)
                     .put("createdAt", exercise.createdAt));
         }
+        JSONArray quizArray = new JSONArray();
+        for (QuizQuestion question : quizQuestions) {
+            quizArray.put(question.toJson());
+        }
         return new JSONObject()
                 .put("id", id)
                 .put("subject", subject)
@@ -48,7 +55,8 @@ final class Note {
                 .put("recognizedText", recognizedText)
                 .put("summary", summary)
                 .put("keywords", keywords)
-                .put("exercises", exerciseArray);
+                .put("exercises", exerciseArray)
+                .put("quizQuestions", quizArray);
     }
 
     static Note fromJson(JSONObject json) throws JSONException {
@@ -63,6 +71,15 @@ final class Note {
                         exercise.getLong("createdAt")));
             }
         }
+        JSONArray quizArray = json.optJSONArray("quizQuestions");
+        List<QuizQuestion> quizQuestions = new ArrayList<>();
+        if (quizArray != null) {
+            for (int i = 0; i < quizArray.length(); i++) {
+                quizQuestions.add(QuizQuestion.fromJson(quizArray.getJSONObject(i)));
+            }
+        } else if (json.has("quizQuestions")) {
+            throw new JSONException("Quizdaten sind ungültig.");
+        }
         return new Note(
                 json.getString("id"),
                 json.getString("subject"),
@@ -72,7 +89,8 @@ final class Note {
                 json.getString("recognizedText"),
                 json.getString("summary"),
                 json.getString("keywords"),
-                exercises);
+                exercises,
+                quizQuestions);
     }
 
     static final class Exercise {

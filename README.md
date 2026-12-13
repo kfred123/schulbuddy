@@ -7,8 +7,8 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 
 - Hefteinträge mit Unterrichtsfach, Klassenstufe und einem Foto aus dem Android-Dateiauswahldialog anlegen.
 - Vor jeder Datenübertragung an Google ausdrücklich zustimmen.
-- Fotos mit Gemini 3.8 Flash auf Deutsch auslesen, zusammenfassen und mit Stichwörtern versehen lassen.
-- Hefteinträge, OCR-Text und generierte Übungen ansehen und löschen.
+- Fotos mit Gemini 3.8 Flash auf Deutsch auslesen, zusammenfassen, mit Stichwörtern versehen und automatisch passende Quizfragen erzeugen lassen.
+- Hefteinträge, OCR-Text, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
 - Übungsaufgaben nach einer eigenen Freitextvorgabe erstellen.
 - API-Schlüssel sowie lokal gespeicherte Hefteinträge und Fotos mit Android Keystore und AES-256-GCM verschlüsseln.
 - Android-Cloud-Backups und Geräteübertragungen persönlicher Inhalte ausschließen.
@@ -90,12 +90,17 @@ Schlüssel auf die Gemini API beschränken und sein Kontingent überwachen. Die 
 kann Kosten für das Google-Konto des Nutzers verursachen. Weder ein gemeinsam genutzter
 Schlüssel noch ein API-Schlüssel werden in den Quellcode oder die App eingebettet.
 
-Das Foto wird erst nach Bestätigung zur OCR an die Gemini API übertragen. Für die
-Übungserstellung sendet die App den erkannten Hefteintrag und den Aufgabenwunsch ebenfalls
-erst nach Bestätigung an Google. Vorher Namen und andere persönliche Daten aus Fotos
-entfernen und die Schulregeln, geltende Datenschutzpflichten sowie Googles aktuelle
-Bedingungen prüfen. Die App richtet weder ein Backend noch eine Google-Kontoanmeldung ein
-und prüft keine Schulrichtlinien.
+Das Foto wird erst nach Bestätigung für Texterkennung, Zusammenfassung, Stichwörter und
+Quizgenerierung an die Gemini API übertragen. Für die zusätzliche Übungserstellung sendet
+die App den erkannten Hefteintrag und den Aufgabenwunsch ebenfalls erst nach Bestätigung an
+Google. Vorher Namen und andere persönliche Daten aus Fotos entfernen und die Schulregeln,
+geltende Datenschutzpflichten sowie Googles aktuelle Bedingungen prüfen. Die App richtet
+weder ein Backend noch eine Google-Kontoanmeldung ein und prüft keine Schulrichtlinien.
+
+Beim Start eines Quiz fragt die App einmalig für diese Quizsitzung nach Zustimmung zur
+Freitextbewertung. Multiple-Choice-Antworten werden lokal geprüft. Nach Zustimmung sendet
+die App für jede Freitextfrage nur die Frage, die eingegebene Antwort und die Musterantwort
+zur Bewertung an Gemini; Antworten und Ergebnisse werden nicht dauerhaft gespeichert.
 
 Hefteinträge, Fotos und API-Schlüssel werden lokal verschlüsselt gespeichert; Android-
 Cloud-Backups und Geräteübertragungen für App-Daten sind deaktiviert. Die Verschlüsselung

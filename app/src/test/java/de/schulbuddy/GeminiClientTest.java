@@ -1,0 +1,111 @@
+package de.schulbuddy;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+
+import java.io.IOException;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+public class GeminiClientTest {
+    @Test
+    public void analysisAcceptsGroundedMixedQuestionStructure() throws Exception {
+        JSONObject analysis = GeminiClient.parseAnalysisResponse(validAnalysis().toString());
+
+        List<QuizQuestion> questions = GeminiClient.parseQuizQuestions(analysis);
+        assertEquals(3, questions.size());
+        assertEquals(QuizQuestion.Type.MULTIPLE_CHOICE, questions.get(0).type);
+        assertEquals(QuizQuestion.Type.FREE_TEXT, questions.get(1).type);
+    }
+
+    @Test
+    public void analysisRejectsQuizWithoutBothQuestionTypes() throws Exception {
+        JSONObject analysis = validAnalysis();
+        JSONArray questions = analysis.getJSONArray("quizQuestions");
+        questions.put(0, freeTextQuestion("Welche Antwort passt als Freitext?"));
+
+        assertThrows(IOException.class,
+                () -> GeminiClient.parseAnalysisResponse(analysis.toString()));
+    }
+
+    @Test
+    public void analysisRejectsMultipleChoiceAnswerOutsideOptions() throws Exception {
+        JSONObject analysis = validAnalysis();
+        analysis.getJSONArray("quizQuestions").getJSONObject(0).put("answer", "Nicht vorhanden");
+
+        assertThrows(IOException.class,
+                () -> GeminiClient.parseAnalysisResponse(analysis.toString()));
+    }
+
+    @Test
+    public void analysisRejectsEmptyRequiredText() throws Exception {
+        JSONObject analysis = validAnalysis().put("recognizedText", " ");
+
+        assertThrows(IOException.class,
+                () -> GeminiClient.parseAnalysisResponse(analysis.toString()));
+    }
+
+    @Test
+    public void freeTextRequestContainsOnlyQuestionExpectedAnswerAndStudentAnswer()
+            throws Exception {
+        QuizQuestion question = new QuizQuestion(
+                QuizQuestion.Type.FREE_TEXT,
+                "Warum regnet es?",
+                java.util.Collections.emptyList(),
+                "Wasserdampf kondensiert.",
+                "Kondensation bildet Regentropfen.");
+
+        JSONObject data = GeminiClient.buildFreeTextAnswerData(question, "Weil Wasser abkühlt.");
+
+        assertEquals(3, data.length());
+        assertTrue(data.has("question"));
+        assertTrue(data.has("expectedAnswer"));
+        assertTrue(data.has("studentAnswer"));
+        assertEquals("Weil Wasser abkühlt.", data.getString("studentAnswer"));
+    }
+
+    @Test
+    public void freeTextEvaluationAcceptsPartialGrade() throws Exception {
+        QuizSession.Evaluation evaluation = GeminiClient.parseFreeTextEvaluation(
+                "{\"grade\":\"partial\",\"feedback\":\"Fast richtig.\"}");
+
+        assertEquals(QuizSession.Grade.PARTIAL, evaluation.grade);
+        assertEquals("Fast richtig.", evaluation.feedback);
+    }
+
+    @Test
+    public void freeTextEvaluationRejectsUnknownGrade() {
+        assertThrows(IOException.class, () -> GeminiClient.parseFreeTextEvaluation(
+                "{\"grade\":\"maybe\",\"feedback\":\"Unklar.\"}"));
+    }
+
+    private static JSONObject validAnalysis() throws Exception {
+        JSONArray questions = new JSONArray()
+                .put(new JSONObject()
+                        .put("type", "multiple_choice")
+                        .put("prompt", "Welche Antwort passt?")
+                        .put("options", new JSONArray().put("A").put("B"))
+                        .put("answer", "A")
+                        .put("explanation", "Der Text nennt A."))
+                .put(freeTextQuestion("Nenne den Begriff."))
+                .put(freeTextQuestion("Was wird beschrieben?"));
+        return new JSONObject()
+                .put("recognizedText", "Lernstoff")
+                .put("summary", "Zusammenfassung")
+                .put("keywords", "Begriff")
+                .put("quizQuestions", questions);
+    }
+
+    private static JSONObject freeTextQuestion(String prompt) throws Exception {
+        return new JSONObject()
+                .put("type", "free_text")
+                .put("prompt", prompt)
+                .put("options", new JSONArray())
+                .put("answer", "Der Begriff")
+                .put("explanation", "Das steht im Lernstoff.");
+    }
+}
