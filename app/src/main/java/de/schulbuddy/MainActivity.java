@@ -133,6 +133,28 @@ public final class MainActivity extends Activity {
         return retainedQuizState;
     }
 
+    @Override
+    public void onBackPressed() {
+        String noteId;
+        ExerciseScreen screen;
+        synchronized (retainedQuizState) {
+            noteId = retainedQuizState.noteId;
+            screen = retainedQuizState.exerciseScreen;
+        }
+        if (screen == null) {
+            super.onBackPressed();
+            return;
+        }
+        Note note = findNote(noteId);
+        if (screen == ExerciseScreen.LIST || note == null) {
+            clearRetainedQuiz();
+            buildScreen();
+            renderNotes();
+        } else {
+            showExerciseList(note);
+        }
+    }
+
     private void buildScreen() {
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
@@ -622,19 +644,19 @@ public final class MainActivity extends Activity {
                     }
                     executor.execute(() -> {
                         try {
-                            String result = GeminiClient.generateExercises(note, prompt, apiKey);
-                            note.exercises.add(new Note.Exercise(
-                                    prompt, result, System.currentTimeMillis()));
-                            try {
-                                saveNotes();
-                            } catch (Exception exception) {
-                                note.exercises.remove(note.exercises.size() - 1);
-                                throw exception;
-                            }
+                            List<QuizQuestion> result =
+                                    GeminiClient.generateExercises(note, prompt, apiKey);
+                            note.addExerciseAndSave(new Note.Exercise(
+                                    prompt, result, System.currentTimeMillis()), this::saveNotes);
                             postToScreen(() -> {
                                 hideProgress();
-                                renderNotes();
-                                showContentDialog("Deine Übungsaufgaben", result);
+                                if (retainedQuizState.exerciseScreen == ExerciseScreen.LIST
+                                        && note.id.equals(retainedQuizState.noteId)) {
+                                    showExerciseList(note);
+                                } else {
+                                    renderNotes();
+                                }
+                                toast("Übungsaufgaben wurden erstellt.");
                             });
                         } catch (Exception exception) {
                             postToScreen(() -> {
@@ -696,6 +718,10 @@ public final class MainActivity extends Activity {
         QuizSession.AnswerResult feedback;
         String error;
         synchronized (retainedQuizState) {
+            if (retainedQuizState.exerciseScreen != null) {
+                restoreExerciseScreen();
+                return;
+            }
             noteId = retainedQuizState.noteId;
             session = retainedQuizState.session;
             screen = retainedQuizState.screen;
@@ -1151,14 +1177,343 @@ public final class MainActivity extends Activity {
             exerciseParams.topMargin = dp(10);
             card.addView(exercise, exerciseParams);
             exercise.setOnClickListener(view -> generateExercises(note));
-            for (int i = note.exercises.size() - 1; i >= 0; i--) {
-                Note.Exercise saved = note.exercises.get(i);
-                TextView result = clickableText("Übungsaufgaben ansehen · "
-                                + DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.GERMANY)
-                                .format(new Date(saved.createdAt)),
-                        view -> showContentDialog("Deine Übungsaufgaben", saved.text));
-                result.setPadding(0, dp(10), 0, 0);
-                card.addView(result);
+            TextView results = clickableText("Übungsgruppen ansehen · " + note.exercises.size(),
+                    view -> showExerciseList(note));
+            results.setPadding(0, dp(10), 0, 0);
+            card.addView(results);
+        }
+    }
+
+    private Note findNote(String id) {
+        for (Note note : notes) {
+            if (note.id.equals(id)) {
+                return note;
+            }
+        }
+        return null;
+    }
+
+    private LinearLayout exercisePage(String title, Runnable back) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BACKGROUND);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        int padding = dp(22);
+        page.setPadding(padding, dp(24), padding, dp(32));
+        Button backButton = button("← Zurück", Color.WHITE, BLUE);
+        page.addView(backButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        backButton.setOnClickListener(view -> back.run());
+        TextView heading = text(title, 24, TEXT, true);
+        heading.setPadding(0, dp(20), 0, dp(16));
+        page.addView(heading);
+        scroll.addView(page);
+        if (Build.VERSION.SDK_INT >= 35) {
+            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+                page.setPadding(padding, dp(24) + insets.getSystemWindowInsetTop(),
+                        padding, dp(32) + insets.getSystemWindowInsetBottom());
+                return insets;
+            });
+        }
+        setContentView(scroll);
+        return page;
+    }
+
+    private void showExerciseList(Note note) {
+        synchronized (retainedQuizState) {
+            retainedQuizState.clearQuiz();
+            retainedQuizState.noteId = note.id;
+            retainedQuizState.exerciseScreen = ExerciseScreen.LIST;
+        }
+        LinearLayout page = exercisePage("Übungsgruppen · " + note.subject, () -> {
+            clearRetainedQuiz();
+            buildScreen();
+            renderNotes();
+        });
+        if (note.exercises.isEmpty()) {
+            page.addView(text("Noch keine Übungsgruppen vorhanden.", 16, MUTED, false));
+        }
+        for (int i = note.exercises.size() - 1; i >= 0; i--) {
+            final int index = i;
+            Note.Exercise exercise = note.exercises.get(i);
+            String date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT,
+                    Locale.GERMANY).format(new Date(exercise.createdAt));
+            Button group = button("Lauf " + (i + 1) + " · " + date + " · " + exercise.prompt
+                    + (exercise.isInteractive() ? "" : " · Text"), Color.WHITE, BLUE);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = dp(10);
+            page.addView(group, params);
+            group.setOnClickListener(view -> {
+                if (exercise.isInteractive()) {
+                    startExerciseRun(note, exercise);
+                } else {
+                    showLegacyExercise(note, index);
+                }
+            });
+        }
+        Button create = button("Übungsaufgaben erstellen", BLUE, Color.WHITE);
+        page.addView(create, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        create.setOnClickListener(view -> generateExercises(note));
+    }
+
+    private void showLegacyExercise(Note note, int index) {
+        synchronized (retainedQuizState) {
+            retainedQuizState.noteId = note.id;
+            retainedQuizState.exerciseScreen = ExerciseScreen.LEGACY;
+            retainedQuizState.exerciseIndex = index;
+        }
+        LinearLayout page = exercisePage("Übungsaufgaben · " + note.subject,
+                () -> showExerciseList(note));
+        page.addView(text(note.exercises.get(index).text, 16, TEXT, false));
+    }
+
+    private void startExerciseRun(Note note, Note.Exercise exercise) {
+        final String apiKey;
+        try {
+            apiKey = secureStorage.getApiKey();
+        } catch (Exception exception) {
+            showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
+                    + usefulMessage(exception));
+            return;
+        }
+        if (apiKey == null || apiKey.isEmpty()) {
+            showApiKeyDialog();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Übungsgruppe starten?")
+                .setMessage("Multiple-Choice-Antworten werden lokal geprüft. Für die "
+                        + "Freitextbewertung werden Frage, Musterantwort und deine Antwort "
+                        + "an Google Gemini gesendet. Die Zustimmung gilt nur für diesen Lauf.")
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Zustimmen und starten", (dialog, which) -> {
+                    QuizSession session = new QuizSession(exercise.quizQuestions);
+                    session.grantFreeTextConsent();
+                    synchronized (retainedQuizState) {
+                        retainedQuizState.noteId = note.id;
+                        retainedQuizState.session = session;
+                        retainedQuizState.draftResponse = "";
+                        retainedQuizState.exerciseScreen = ExerciseScreen.QUESTION;
+                    }
+                    showExerciseQuestion(note, session, apiKey, "");
+                }).show();
+    }
+
+    private void showExerciseQuestion(Note note, QuizSession session, String apiKey,
+                                      String draft) {
+        synchronized (retainedQuizState) {
+            retainedQuizState.exerciseScreen = ExerciseScreen.QUESTION;
+            retainedQuizState.draftResponse = draft;
+            retainedQuizState.feedback = null;
+            retainedQuizState.error = null;
+        }
+        QuizQuestion question = session.currentQuestion();
+        LinearLayout page = exercisePage("Frage " + session.currentQuestionNumber()
+                + " von " + session.questionCount(), () -> showExerciseList(note));
+        page.addView(text(question.prompt, 18, TEXT, true));
+        final RadioGroup choices;
+        final EditText response;
+        if (question.type == QuizQuestion.Type.MULTIPLE_CHOICE) {
+            choices = new RadioGroup(this);
+            choices.setOrientation(LinearLayout.VERTICAL);
+            for (String option : question.options) {
+                RadioButton choice = new RadioButton(this);
+                choice.setId(View.generateViewId());
+                choice.setText(option);
+                choices.addView(choice);
+                if (option.equals(draft)) {
+                    choices.check(choice.getId());
+                }
+            }
+            choices.setOnCheckedChangeListener((group, checkedId) -> {
+                RadioButton selected = group.findViewById(checkedId);
+                synchronized (retainedQuizState) {
+                    retainedQuizState.draftResponse = selected == null
+                            ? "" : selected.getText().toString();
+                }
+            });
+            page.addView(choices);
+            response = null;
+        } else {
+            choices = null;
+            response = editField("Deine Antwort");
+            response.setMinLines(2);
+            response.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            response.setText(draft);
+            response.addTextChangedListener(new android.text.TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence value, int start, int count,
+                                              int after) { }
+                @Override
+                public void onTextChanged(CharSequence value, int start, int before, int count) {
+                    synchronized (retainedQuizState) {
+                        retainedQuizState.draftResponse = value.toString();
+                    }
+                }
+                @Override
+                public void afterTextChanged(android.text.Editable value) { }
+            });
+            page.addView(response);
+        }
+        Button submit = button("Antwort prüfen", BLUE, Color.WHITE);
+        page.addView(submit, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        submit.setOnClickListener(view -> {
+            if (choices != null) {
+                RadioButton selected = choices.findViewById(choices.getCheckedRadioButtonId());
+                if (selected == null) {
+                    toast("Bitte wähle eine Antwort aus.");
+                    return;
+                }
+                showExerciseFeedback(note, session,
+                        session.answerMultipleChoice(selected.getText().toString()), apiKey);
+            } else {
+                String answer = response.getText().toString().trim();
+                if (answer.isEmpty()) {
+                    toast("Bitte gib eine Antwort ein.");
+                    return;
+                }
+                gradeExerciseAnswer(note, session, apiKey, answer);
+            }
+        });
+    }
+
+    private void gradeExerciseAnswer(Note note, QuizSession session, String apiKey, String answer) {
+        RetainedQuizState state = retainedQuizState;
+        synchronized (state) {
+            state.exerciseScreen = ExerciseScreen.GRADING;
+            state.draftResponse = answer;
+        }
+        showExerciseGrading(note);
+        state.quizExecutor.execute(() -> {
+            QuizSession.AnswerResult result = null;
+            String error = null;
+            try {
+                result = session.answerFreeText(answer, (question, value) ->
+                        GeminiClient.gradeFreeTextAnswer(question, value, apiKey));
+            } catch (Exception exception) {
+                error = usefulMessage(exception);
+            }
+            synchronized (state) {
+                if (state.session != session || state.exerciseScreen != ExerciseScreen.GRADING) {
+                    return;
+                }
+                state.feedback = result;
+                state.error = error;
+                state.exerciseScreen = error == null
+                        ? ExerciseScreen.FEEDBACK : ExerciseScreen.ERROR;
+            }
+            dispatchQuizUiUpdate(state);
+        });
+    }
+
+    private void showExerciseGrading(Note note) {
+        LinearLayout page = exercisePage("Antwort wird bewertet …", () -> showExerciseList(note));
+        page.addView(new ProgressBar(this));
+    }
+
+    private void showExerciseFeedback(Note note, QuizSession session,
+                                      QuizSession.AnswerResult result, String apiKey) {
+        synchronized (retainedQuizState) {
+            retainedQuizState.exerciseScreen = ExerciseScreen.FEEDBACK;
+            retainedQuizState.feedback = result;
+        }
+        String title = result.grade == QuizSession.Grade.CORRECT ? "Richtig!"
+                : result.grade == QuizSession.Grade.PARTIAL ? "Teilweise richtig"
+                : "Noch nicht richtig";
+        LinearLayout page = exercisePage(title, () -> showExerciseList(note));
+        String message = result.feedback + "\n\nMusterantwort: " + result.question.answer;
+        if (result.question.type == QuizQuestion.Type.FREE_TEXT) {
+            message += "\n\nErklärung: " + result.question.explanation;
+        }
+        page.addView(text(message, 16, TEXT, false));
+        Button next = button(session.hasNextQuestion() ? "Nächste Frage" : "Ergebnis anzeigen",
+                BLUE, Color.WHITE);
+        page.addView(next, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        next.setOnClickListener(view -> {
+            session.advance();
+            if (session.isComplete()) {
+                showExerciseSummary(note, session);
+            } else {
+                showExerciseQuestion(note, session, apiKey, "");
+            }
+        });
+    }
+
+    private void showExerciseSummary(Note note, QuizSession session) {
+        synchronized (retainedQuizState) {
+            retainedQuizState.exerciseScreen = ExerciseScreen.SUMMARY;
+        }
+        LinearLayout page = exercisePage("Übung abgeschlossen", () -> showExerciseList(note));
+        StringBuilder summary = new StringBuilder("Richtig: ").append(session.correctCount())
+                .append(" von ").append(session.questionCount())
+                .append("\nTeilweise richtig: ").append(session.partialCount());
+        for (QuizSession.AnswerResult result : session.results()) {
+            summary.append("\n\n").append(result.question.prompt)
+                    .append("\nDeine Antwort: ").append(result.response)
+                    .append("\nMusterantwort: ").append(result.question.answer);
+        }
+        page.addView(text(summary.toString(), 16, TEXT, false));
+        Button back = button("Zur Gruppenliste", BLUE, Color.WHITE);
+        page.addView(back);
+        back.setOnClickListener(view -> showExerciseList(note));
+    }
+
+    private void restoreExerciseScreen() {
+        Note note = findNote(retainedQuizState.noteId);
+        ExerciseScreen screen = retainedQuizState.exerciseScreen;
+        QuizSession session = retainedQuizState.session;
+        if (note == null) {
+            clearRetainedQuiz();
+            return;
+        }
+        if (screen == ExerciseScreen.LIST) {
+            showExerciseList(note);
+        } else if (screen == ExerciseScreen.LEGACY) {
+            if (retainedQuizState.exerciseIndex < 0
+                    || retainedQuizState.exerciseIndex >= note.exercises.size()) {
+                showExerciseList(note);
+            } else {
+                showLegacyExercise(note, retainedQuizState.exerciseIndex);
+            }
+        } else if (screen == ExerciseScreen.GRADING) {
+            showExerciseGrading(note);
+        } else if (session == null) {
+            showExerciseList(note);
+        } else if (screen == ExerciseScreen.SUMMARY) {
+            showExerciseSummary(note, session);
+        } else {
+            final String apiKey;
+            try {
+                apiKey = secureStorage.getApiKey();
+            } catch (Exception exception) {
+                showExerciseList(note);
+                showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
+                        + usefulMessage(exception));
+                return;
+            }
+            if (apiKey == null || apiKey.isEmpty()) {
+                showExerciseList(note);
+                showError("Der Gemini-Schlüssel fehlt. Bitte richte ihn erneut ein.");
+            } else if (screen == ExerciseScreen.QUESTION) {
+                showExerciseQuestion(note, session, apiKey, retainedQuizState.draftResponse);
+            } else if (screen == ExerciseScreen.FEEDBACK) {
+                showExerciseFeedback(note, session, retainedQuizState.feedback, apiKey);
+            } else if (screen == ExerciseScreen.ERROR) {
+                LinearLayout page = exercisePage("Bewertung fehlgeschlagen",
+                        () -> showExerciseList(note));
+                page.addView(text(retainedQuizState.error, 16, TEXT, false));
+                String response = retainedQuizState.draftResponse;
+                Button retry = button("Erneut versuchen", BLUE, Color.WHITE);
+                page.addView(retry);
+                retry.setOnClickListener(view -> gradeExerciseAnswer(note, session, apiKey,
+                        response));
             }
         }
     }
@@ -1721,6 +2076,10 @@ public final class MainActivity extends Activity {
         ERROR
     }
 
+    private enum ExerciseScreen {
+        LIST, LEGACY, QUESTION, GRADING, FEEDBACK, ERROR, SUMMARY
+    }
+
     private static final class RetainedQuizState {
         final ExecutorService quizExecutor = Executors.newSingleThreadExecutor();
         MainActivity activity;
@@ -1730,6 +2089,8 @@ public final class MainActivity extends Activity {
         String draftResponse = "";
         QuizSession.AnswerResult feedback;
         String error;
+        ExerciseScreen exerciseScreen;
+        int exerciseIndex;
 
         void clearQuiz() {
             noteId = null;
@@ -1738,6 +2099,8 @@ public final class MainActivity extends Activity {
             draftResponse = "";
             feedback = null;
             error = null;
+            exerciseScreen = null;
+            exerciseIndex = -1;
         }
     }
 }
