@@ -53,8 +53,10 @@ Der Workflow `Android APK` baut bei jedem Push beide APK-Varianten und signiert 
 demselben Schlüssel. Jeder erfolgreich veröffentlichte Build aktualisiert das
 Prerelease **Aktuelle Beta** mit den direkt herunterladbaren APKs `schulbuddy.apk`
 (Basisvariante) und `schulbuddy-nano.apk` (Gemini-Nano-Variante).
-Alle Branches teilen sich dieses Release; Branch, Commit und Build-Link stehen
-in der Release-Beschreibung. Zusätzlich bleibt die APK 30 Tage als
+Alle Branches teilen sich dieses Release; der Zeitpunkt der letzten Aktualisierung
+steht in UTC im Titel und in der Beschreibung. Das von GitHub angezeigte
+Veröffentlichungsdatum bleibt dagegen unverändert. Branch, Commit und Build-Link
+stehen ebenfalls in der Release-Beschreibung. Zusätzlich bleibt die APK 30 Tage als
 GitHub-Actions-Artefakt verfügbar. Der Signatur-Job führt keinen
 Code aus dem Build aus. Auf Forks muss der Workflow separat eingerichtet werden.
 
