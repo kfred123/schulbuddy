@@ -25,11 +25,12 @@ final class Note {
     final List<Question> questions;
     String questionExtractionStatus;
     String questionExtractionSource;
+    final List<QuizQuestion> quizQuestions;
 
     Note(String id, String subject, String grade, long createdAt, String imageFile,
          String recognizedText, String summary, String keywords, List<Exercise> exercises,
          List<Question> questions, String questionExtractionStatus,
-         String questionExtractionSource) {
+         String questionExtractionSource, List<QuizQuestion> quizQuestions) {
         this.id = id;
         this.subject = subject;
         this.grade = grade;
@@ -42,6 +43,7 @@ final class Note {
         this.questions = questions;
         this.questionExtractionStatus = questionExtractionStatus;
         this.questionExtractionSource = questionExtractionSource;
+        this.quizQuestions = quizQuestions;
     }
 
     boolean hasCompletedQuestionExtraction() {
@@ -52,6 +54,7 @@ final class Note {
         if (!recognizedText.equals(text)) {
             recognizedText = text;
             questions.clear();
+            quizQuestions.clear();
             questionExtractionStatus = QUESTION_STATUS_NOT_RUN;
             questionExtractionSource = "";
         }
@@ -71,6 +74,10 @@ final class Note {
                     .put("text", question.text)
                     .put("sourceText", question.sourceText));
         }
+        JSONArray quizArray = new JSONArray();
+        for (QuizQuestion question : quizQuestions) {
+            quizArray.put(question.toJson());
+        }
         return new JSONObject()
                 .put("id", id)
                 .put("subject", subject)
@@ -83,7 +90,8 @@ final class Note {
                 .put("exercises", exerciseArray)
                 .put("questions", questionArray)
                 .put("questionExtractionStatus", questionExtractionStatus)
-                .put("questionExtractionSource", questionExtractionSource);
+                .put("questionExtractionSource", questionExtractionSource)
+                .put("quizQuestions", quizArray);
     }
 
     static Note fromJson(JSONObject json) throws JSONException {
@@ -116,6 +124,18 @@ final class Note {
                 && !QUESTION_STATUS_ERROR.equals(questionStatus)) {
             throw new JSONException("Unbekannter Fragenextraktionsstatus.");
         }
+        if (questionArray == null && json.has("questions")) {
+            throw new JSONException("Extrahierte Fragen sind ungültig.");
+        }
+        JSONArray quizArray = json.optJSONArray("quizQuestions");
+        List<QuizQuestion> quizQuestions = new ArrayList<>();
+        if (quizArray != null) {
+            for (int i = 0; i < quizArray.length(); i++) {
+                quizQuestions.add(QuizQuestion.fromJson(quizArray.getJSONObject(i)));
+            }
+        } else if (json.has("quizQuestions")) {
+            throw new JSONException("Quizdaten sind ungültig.");
+        }
         return new Note(
                 json.getString("id"),
                 json.getString("subject"),
@@ -128,7 +148,8 @@ final class Note {
                 exercises,
                 questions,
                 questionStatus,
-                json.optString("questionExtractionSource", ""));
+                json.optString("questionExtractionSource", ""),
+                quizQuestions);
     }
 
     static final class Question {

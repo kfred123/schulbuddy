@@ -11,8 +11,8 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Vorhandene Fragen und Arbeitsaufträge auf unterstützten Geräten mit Gemini Nano lokal erkennen und durch Textstellen belegen lassen.
 - Extrahierte Fragen getrennt von neu generierten Übungsaufgaben speichern.
 - Fragen auf Wunsch mit Gemini in der Cloud erkennen; dabei wird der erkannte Text nur nach ausdrücklicher Zustimmung übertragen.
-- Fotos nur nach gesonderter Zustimmung für OCR, Zusammenfassung und Stichwörter an Gemini übertragen.
-- Hefteinträge, OCR-Text und generierte Übungen ansehen und löschen.
+- Fotos nur nach gesonderter Zustimmung für Texterkennung, Zusammenfassung, Stichwörter und passende Quizfragen an Gemini übertragen.
+- Hefteinträge, OCR-Text, extrahierte Fragen, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
 - Übungsaufgaben nach einer eigenen Freitextvorgabe erstellen.
 - API-Schlüssel sowie lokal gespeicherte Hefteinträge und Fotos mit Android Keystore und AES-256-GCM verschlüsseln.
 - Android-Cloud-Backups und Geräteübertragungen persönlicher Inhalte ausschließen.
@@ -113,11 +113,17 @@ Hefteinträge oder Fotos.
 
 Die Cloud-Fragenextraktion sendet nach ausdrücklicher Bestätigung ausschließlich den
 erkannten Text an Google Gemini. Die gesonderte Fotoanalyse überträgt nach Bestätigung
-das Foto sowie Fach und Klassenstufe; die Übungserstellung überträgt nach Bestätigung
-den erkannten Hefteintrag und den Aufgabenwunsch. Vorher Namen und andere persönliche
-Daten aus Fotos entfernen und die Schulregeln, geltende Datenschutzpflichten sowie
-Googles aktuelle Bedingungen prüfen. Die App richtet weder ein Backend noch eine
-Google-Kontoanmeldung ein und prüft keine Schulrichtlinien.
+das Foto sowie Fach und Klassenstufe zur Texterkennung, Zusammenfassung, Stichworterstellung
+und Quizgenerierung; die Übungserstellung überträgt nach Bestätigung den erkannten Hefteintrag
+und den Aufgabenwunsch. Vorher Namen und andere persönliche Daten aus Fotos entfernen und
+die Schulregeln, geltende Datenschutzpflichten sowie Googles aktuelle Bedingungen prüfen.
+Die App richtet weder ein Backend noch eine Google-Kontoanmeldung ein und prüft keine
+Schulrichtlinien.
+
+Beim Start eines Quiz fragt die App einmalig für diese Quizsitzung nach Zustimmung zur
+Freitextbewertung. Multiple-Choice-Antworten werden lokal geprüft. Nach Zustimmung sendet
+die App für jede Freitextfrage nur die Frage, die eingegebene Antwort und die Musterantwort
+zur Bewertung an Gemini; Antworten und Ergebnisse werden nicht dauerhaft gespeichert.
 
 Hefteinträge, Fotos und API-Schlüssel werden lokal verschlüsselt gespeichert; Android-
 Cloud-Backups und Geräteübertragungen für App-Daten sind deaktiviert. Die Verschlüsselung
