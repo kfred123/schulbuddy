@@ -28,6 +28,13 @@ Windows:
 
 Linux/macOS: Statt `.\gradlew.bat` das Shell-Skript `./gradlew` verwenden.
 
+## Spezifikationen mit OpenSpec
+
+Das Projekt verwendet [OpenSpec](https://github.com/Fission-AI/OpenSpec) mit
+GitHub Copilot. Nach Installation der OpenSpec-CLI kann ein Änderungsvorschlag
+mit `/opsx-propose` begonnen werden. Spezifikationen und Änderungen liegen
+unter `openspec/`; neue Artefakte werden auf Deutsch verfasst.
+
 ## Signierte APK für Android
 
 Der Workflow `Android APK` baut bei jedem Push eine APK und signiert sie mit
