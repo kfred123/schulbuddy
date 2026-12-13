@@ -7,7 +7,11 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 
 - Hefteinträge mit Unterrichtsfach, Klassenstufe und einem Foto aus dem Android-Dateiauswahldialog anlegen.
 - Vor jeder Datenübertragung an Google ausdrücklich zustimmen.
-- Fotos mit Gemini 3.8 Flash auf Deutsch auslesen, zusammenfassen und mit Stichwörtern versehen lassen.
+- Fotos auf dem Gerät offline mit ML Kit auslesen.
+- Vorhandene Fragen und Arbeitsaufträge auf unterstützten Geräten mit Gemini Nano lokal erkennen und durch Textstellen belegen lassen.
+- Extrahierte Fragen getrennt von neu generierten Übungsaufgaben speichern.
+- Fragen auf Wunsch mit Gemini in der Cloud erkennen; dabei wird der erkannte Text nur nach ausdrücklicher Zustimmung übertragen.
+- Fotos nur nach gesonderter Zustimmung für OCR, Zusammenfassung und Stichwörter an Gemini übertragen.
 - Hefteinträge, OCR-Text und generierte Übungen ansehen und löschen.
 - Übungsaufgaben nach einer eigenen Freitextvorgabe erstellen.
 - API-Schlüssel sowie lokal gespeicherte Hefteinträge und Fotos mit Android Keystore und AES-256-GCM verschlüsseln.
@@ -15,18 +19,26 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 
 ## Bauen und starten
 
-Java 17 oder neuer und Android SDK Platform 36 installieren. Einen Gemini-API-Schlüssel
-über [Google AI Studio](https://aistudio.google.com/apikey) erstellen und die
+Java 17 oder neuer und Android SDK Platform 36 installieren und die
 Umgebungsvariable `ANDROID_HOME` auf das Android-SDK-Verzeichnis setzen.
+Einen Gemini-API-Schlüssel über [Google AI Studio](https://aistudio.google.com/apikey)
+brauchst du nur für die ausdrücklich bestätigten Cloud-Funktionen.
 
 Windows:
 
 ```shell
-.\gradlew.bat assembleDebug
-.\gradlew.bat installDebug
+.\gradlew.bat assembleBaseDebug
+.\gradlew.bat installBaseDebug
 ```
 
 Linux/macOS: Statt `.\gradlew.bat` das Shell-Skript `./gradlew` verwenden.
+Die optionale Variante mit Gemini Nano baust und installierst du mit
+`.\gradlew.bat assembleNanoDebug` beziehungsweise `.\gradlew.bat installNanoDebug`.
+Sie benötigt Android API 26 oder höher und ein Gerät, auf dem AICore Gemini Nano
+bereitstellt. Die Basisvariante funktioniert ab Android API 23. Beide Varianten
+haben dieselbe Paket-ID und können nicht nebeneinander installiert werden.
+Die Parser- und Speichermigrationstests startest du mit
+`.\gradlew.bat testBaseDebugUnitTest testNanoDebugUnitTest`.
 
 ## Spezifikationen mit OpenSpec
 
@@ -37,9 +49,10 @@ unter `openspec/`; neue Artefakte werden auf Deutsch verfasst.
 
 ## Signierte APK für Android
 
-Der Workflow `Android APK` baut bei jedem Push eine APK und signiert sie mit
+Der Workflow `Android APK` baut bei jedem Push beide APK-Varianten und signiert sie mit
 demselben Schlüssel. Jeder erfolgreich veröffentlichte Build aktualisiert das
-Prerelease **Aktuelle Beta** mit einer direkt herunterladbaren `schulbuddy.apk`.
+Prerelease **Aktuelle Beta** mit den direkt herunterladbaren APKs `schulbuddy.apk`
+(Basisvariante) und `schulbuddy-nano.apk` (Gemini-Nano-Variante).
 Alle Branches teilen sich dieses Release; Branch, Commit und Build-Link stehen
 in der Release-Beschreibung. Zusätzlich bleibt die APK 30 Tage als
 GitHub-Actions-Artefakt verfügbar. Der Signatur-Job führt keinen
@@ -68,7 +81,8 @@ Code aus dem Build aus. Auf Forks muss der Workflow separat eingerichtet werden.
    - `ANDROID_KEY_PASSWORD`: Passwort des Schlüssels
 
 3. Öffne auf dem Smartphone [Releases > Aktuelle Beta](https://github.com/kfred123/schulbuddy/releases/tag/beta)
-   und lade unter **Assets** `schulbuddy.apk` herunter. Installiere die APK direkt,
+   und lade unter **Assets** `schulbuddy.apk` (Android API 23+) oder `schulbuddy-nano.apk`
+   (Android API 26+ und kompatibles AICore-Gerät) herunter. Installiere die APK direkt,
    ohne eine ZIP-Datei zu entpacken. Falls der Download in der GitHub-App nicht
    funktioniert, öffne die Seite im Browser. Android kann hierfür die Erlaubnis
    zur Installation aus dieser Quelle verlangen. Das Release entsteht nach dem
@@ -90,15 +104,23 @@ Schlüssel auf die Gemini API beschränken und sein Kontingent überwachen. Die 
 kann Kosten für das Google-Konto des Nutzers verursachen. Weder ein gemeinsam genutzter
 Schlüssel noch ein API-Schlüssel werden in den Quellcode oder die App eingebettet.
 
-Das Foto wird erst nach Bestätigung zur OCR an die Gemini API übertragen. Für die
-Übungserstellung sendet die App den erkannten Hefteintrag und den Aufgabenwunsch ebenfalls
-erst nach Bestätigung an Google. Vorher Namen und andere persönliche Daten aus Fotos
-entfernen und die Schulregeln, geltende Datenschutzpflichten sowie Googles aktuelle
-Bedingungen prüfen. Die App richtet weder ein Backend noch eine Google-Kontoanmeldung ein
-und prüft keine Schulrichtlinien.
+Die Texterkennung eines Hefteintrags läuft standardmäßig offline auf dem Gerät. Auf
+kompatiblen Android-Geräten kann die Nano-Variante Fragen und Arbeitsaufträge ebenfalls
+lokal extrahieren. Falls Gemini Nano nicht verfügbar ist, bleiben Foto und OCR-Text lokal;
+die App wechselt nicht automatisch in die Cloud. Ein Nano-Modell kann nach ausdrücklicher
+Auswahl direkt von Google auf das Gerät geladen werden. Dieser Download überträgt keine
+Hefteinträge oder Fotos.
+
+Die Cloud-Fragenextraktion sendet nach ausdrücklicher Bestätigung ausschließlich den
+erkannten Text an Google Gemini. Die gesonderte Fotoanalyse überträgt nach Bestätigung
+das Foto sowie Fach und Klassenstufe; die Übungserstellung überträgt nach Bestätigung
+den erkannten Hefteintrag und den Aufgabenwunsch. Vorher Namen und andere persönliche
+Daten aus Fotos entfernen und die Schulregeln, geltende Datenschutzpflichten sowie
+Googles aktuelle Bedingungen prüfen. Die App richtet weder ein Backend noch eine
+Google-Kontoanmeldung ein und prüft keine Schulrichtlinien.
 
 Hefteinträge, Fotos und API-Schlüssel werden lokal verschlüsselt gespeichert; Android-
 Cloud-Backups und Geräteübertragungen für App-Daten sind deaktiviert. Die Verschlüsselung
 schützt nicht vor einem kompromittierten Gerät oder einem Angreifer, der die entsperrte
-App verwenden kann. Fotos und Notizen bleiben auf dem Gerät; eine Offline-OCR-Funktion
-gibt es nicht.
+App verwenden kann. Die lokale Fragenextraktion ist von der Verfügbarkeit und
+Bereitschaft des Gemini-Nano-Modells auf dem jeweiligen Gerät abhängig.

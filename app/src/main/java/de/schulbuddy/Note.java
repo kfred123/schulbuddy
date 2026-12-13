@@ -8,18 +8,28 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class Note {
+    static final String QUESTION_STATUS_NOT_RUN = "not_run";
+    static final String QUESTION_STATUS_COMPLETE = "complete";
+    static final String QUESTION_STATUS_UNAVAILABLE = "unavailable";
+    static final String QUESTION_STATUS_ERROR = "error";
+
     final String id;
     final String subject;
     final String grade;
     final long createdAt;
     final String imageFile;
-    final String recognizedText;
-    final String summary;
-    final String keywords;
+    String recognizedText;
+    String summary;
+    String keywords;
     final List<Exercise> exercises;
+    final List<Question> questions;
+    String questionExtractionStatus;
+    String questionExtractionSource;
 
     Note(String id, String subject, String grade, long createdAt, String imageFile,
-         String recognizedText, String summary, String keywords, List<Exercise> exercises) {
+         String recognizedText, String summary, String keywords, List<Exercise> exercises,
+         List<Question> questions, String questionExtractionStatus,
+         String questionExtractionSource) {
         this.id = id;
         this.subject = subject;
         this.grade = grade;
@@ -29,6 +39,22 @@ final class Note {
         this.summary = summary;
         this.keywords = keywords;
         this.exercises = exercises;
+        this.questions = questions;
+        this.questionExtractionStatus = questionExtractionStatus;
+        this.questionExtractionSource = questionExtractionSource;
+    }
+
+    boolean hasCompletedQuestionExtraction() {
+        return QUESTION_STATUS_COMPLETE.equals(questionExtractionStatus);
+    }
+
+    void updateRecognizedText(String text) {
+        if (!recognizedText.equals(text)) {
+            recognizedText = text;
+            questions.clear();
+            questionExtractionStatus = QUESTION_STATUS_NOT_RUN;
+            questionExtractionSource = "";
+        }
     }
 
     JSONObject toJson() throws JSONException {
@@ -39,6 +65,12 @@ final class Note {
                     .put("text", exercise.text)
                     .put("createdAt", exercise.createdAt));
         }
+        JSONArray questionArray = new JSONArray();
+        for (Question question : questions) {
+            questionArray.put(new JSONObject()
+                    .put("text", question.text)
+                    .put("sourceText", question.sourceText));
+        }
         return new JSONObject()
                 .put("id", id)
                 .put("subject", subject)
@@ -48,7 +80,10 @@ final class Note {
                 .put("recognizedText", recognizedText)
                 .put("summary", summary)
                 .put("keywords", keywords)
-                .put("exercises", exerciseArray);
+                .put("exercises", exerciseArray)
+                .put("questions", questionArray)
+                .put("questionExtractionStatus", questionExtractionStatus)
+                .put("questionExtractionSource", questionExtractionSource);
     }
 
     static Note fromJson(JSONObject json) throws JSONException {
@@ -63,6 +98,24 @@ final class Note {
                         exercise.getLong("createdAt")));
             }
         }
+        JSONArray questionArray = json.optJSONArray("questions");
+        List<Question> questions = new ArrayList<>();
+        if (questionArray != null) {
+            for (int i = 0; i < questionArray.length(); i++) {
+                JSONObject question = questionArray.getJSONObject(i);
+                questions.add(new Question(
+                        question.getString("text"),
+                        question.getString("sourceText")));
+            }
+        }
+        String questionStatus = json.optString(
+                "questionExtractionStatus", QUESTION_STATUS_NOT_RUN);
+        if (!QUESTION_STATUS_NOT_RUN.equals(questionStatus)
+                && !QUESTION_STATUS_COMPLETE.equals(questionStatus)
+                && !QUESTION_STATUS_UNAVAILABLE.equals(questionStatus)
+                && !QUESTION_STATUS_ERROR.equals(questionStatus)) {
+            throw new JSONException("Unbekannter Fragenextraktionsstatus.");
+        }
         return new Note(
                 json.getString("id"),
                 json.getString("subject"),
@@ -72,7 +125,20 @@ final class Note {
                 json.getString("recognizedText"),
                 json.getString("summary"),
                 json.getString("keywords"),
-                exercises);
+                exercises,
+                questions,
+                questionStatus,
+                json.optString("questionExtractionSource", ""));
+    }
+
+    static final class Question {
+        final String text;
+        final String sourceText;
+
+        Question(String text, String sourceText) {
+            this.text = text;
+            this.sourceText = sourceText;
+        }
     }
 
     static final class Exercise {
