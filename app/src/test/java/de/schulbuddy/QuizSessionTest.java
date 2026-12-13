@@ -43,6 +43,16 @@ public class QuizSessionTest {
     }
 
     @Test
+    public void multipleChoiceQuestionRejectsDuplicateNormalizedOptions() {
+        assertThrows(IllegalArgumentException.class, () -> new QuizQuestion(
+                QuizQuestion.Type.MULTIPLE_CHOICE,
+                "Welche Stadt ist die Hauptstadt?",
+                Arrays.asList("Berlin", " Berlin "),
+                "Berlin",
+                "Berlin ist die Hauptstadt."));
+    }
+
+    @Test
     public void freeTextGraderIsNotCalledBeforeConsent() throws Exception {
         QuizSession session = new QuizSession(Arrays.asList(
                 freeTextQuestion(),

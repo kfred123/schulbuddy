@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
     private static final int BLUE = Color.rgb(52, 94, 195);
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final List<Note> notes = new ArrayList<>();
+    private RetainedQuizState retainedQuizState;
     private SecureStorage secureStorage;
     private File notesFile;
     private LinearLayout noteList;
@@ -68,6 +69,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Object retainedState = getLastNonConfigurationInstance();
+        retainedQuizState = retainedState instanceof RetainedQuizState
+                ? (RetainedQuizState) retainedState : new RetainedQuizState();
         secureStorage = new SecureStorage(this);
         buildScreen();
         File imageDirectory = new File(getFilesDir(), "notes");
@@ -83,6 +87,10 @@ public final class MainActivity extends Activity {
                     + "Sie wurden nicht überschrieben. " + exception.getMessage());
         }
         renderNotes();
+        synchronized (retainedQuizState) {
+            retainedQuizState.activity = this;
+        }
+        restoreRetainedQuiz();
     }
 
     @Override
@@ -103,8 +111,26 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         hideProgress();
+        synchronized (retainedQuizState) {
+            if (retainedQuizState.activity == this) {
+                retainedQuizState.activity = null;
+            }
+        }
         executor.shutdownNow();
+        if (!isChangingConfigurations()) {
+            retainedQuizState.quizExecutor.shutdownNow();
+        }
         super.onDestroy();
+    }
+
+    @Override
+    public Object onRetainNonConfigurationInstance() {
+        synchronized (retainedQuizState) {
+            if (retainedQuizState.activity == this) {
+                retainedQuizState.activity = null;
+            }
+        }
+        return retainedQuizState;
     }
 
     private void buildScreen() {
@@ -649,9 +675,73 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Abbrechen", null)
                 .setPositiveButton("Zustimmen und starten", (dialog, which) -> {
                     session.grantFreeTextConsent();
+                    synchronized (retainedQuizState) {
+                        retainedQuizState.noteId = note.id;
+                        retainedQuizState.session = session;
+                        retainedQuizState.screen = QuizScreen.QUESTION;
+                        retainedQuizState.draftResponse = "";
+                        retainedQuizState.feedback = null;
+                        retainedQuizState.error = null;
+                    }
                     showQuizQuestion(note, session, apiKey, "");
                 })
                 .show();
+    }
+
+    private void restoreRetainedQuiz() {
+        String noteId;
+        QuizSession session;
+        QuizScreen screen;
+        String draftResponse;
+        QuizSession.AnswerResult feedback;
+        String error;
+        synchronized (retainedQuizState) {
+            noteId = retainedQuizState.noteId;
+            session = retainedQuizState.session;
+            screen = retainedQuizState.screen;
+            draftResponse = retainedQuizState.draftResponse;
+            feedback = retainedQuizState.feedback;
+            error = retainedQuizState.error;
+        }
+        if (noteId == null || session == null || screen == null) {
+            return;
+        }
+        Note note = null;
+        for (Note candidate : notes) {
+            if (candidate.id.equals(noteId)) {
+                note = candidate;
+                break;
+            }
+        }
+        if (note == null) {
+            clearRetainedQuiz();
+            return;
+        }
+        if (screen == QuizScreen.GRADING) {
+            showProgress("Antwort wird bewertet …");
+            return;
+        }
+        final String apiKey;
+        try {
+            apiKey = secureStorage.getApiKey();
+        } catch (Exception exception) {
+            clearRetainedQuiz();
+            showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
+                    + usefulMessage(exception));
+            return;
+        }
+        if (apiKey == null || apiKey.isEmpty()) {
+            clearRetainedQuiz();
+            showError("Der Gemini-Schlüssel fehlt. Bitte richte ihn erneut ein.");
+            return;
+        }
+        if (screen == QuizScreen.QUESTION) {
+            showQuizQuestion(note, session, apiKey, draftResponse);
+        } else if (screen == QuizScreen.FEEDBACK && feedback != null) {
+            showQuizFeedback(note, session, feedback, apiKey);
+        } else if (screen == QuizScreen.ERROR) {
+            showQuizRetryDialog(note, session, apiKey, draftResponse, error);
+        }
     }
 
     private void showQuizQuestion(Note note, QuizSession session, String apiKey,
@@ -659,6 +749,14 @@ public final class MainActivity extends Activity {
         if (session.isComplete()) {
             showQuizSummary(session);
             return;
+        }
+        synchronized (retainedQuizState) {
+            retainedQuizState.noteId = note.id;
+            retainedQuizState.session = session;
+            retainedQuizState.screen = QuizScreen.QUESTION;
+            retainedQuizState.draftResponse = draftResponse;
+            retainedQuizState.feedback = null;
+            retainedQuizState.error = null;
         }
         QuizQuestion question = session.currentQuestion();
         LinearLayout content = new LinearLayout(this);
@@ -676,7 +774,17 @@ public final class MainActivity extends Activity {
                 choice.setId(View.generateViewId());
                 choice.setText(option);
                 choices.addView(choice);
+                if (option.equals(draftResponse)) {
+                    choices.check(choice.getId());
+                }
             }
+            choices.setOnCheckedChangeListener((group, checkedId) -> {
+                RadioButton selected = group.findViewById(checkedId);
+                synchronized (retainedQuizState) {
+                    retainedQuizState.draftResponse = selected == null
+                            ? "" : selected.getText().toString();
+                }
+            });
             response = null;
             content.addView(choices);
         } else {
@@ -688,18 +796,43 @@ public final class MainActivity extends Activity {
                     | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                     | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             response.setText(draftResponse);
+            response.addTextChangedListener(new android.text.TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence value, int start, int count,
+                                              int after) {
+                }
+
+                @Override
+                public void onTextChanged(CharSequence value, int start, int before, int count) {
+                    synchronized (retainedQuizState) {
+                        retainedQuizState.draftResponse = value.toString();
+                    }
+                }
+
+                @Override
+                public void afterTextChanged(android.text.Editable value) {
+                }
+            });
             content.addView(response);
         }
 
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Quiz · " + note.subject)
                 .setMessage("Frage " + session.currentQuestionNumber()
                         + " von " + session.questionCount())
-                .setView(content)
-                .setNegativeButton("Quiz beenden", null)
+                .setView(scroll)
+                .setNegativeButton("Quiz beenden",
+                        (ignored, which) -> clearRetainedQuiz())
                 .setPositiveButton(question.type == QuizQuestion.Type.MULTIPLE_CHOICE
                         ? "Antwort prüfen" : "Antwort bewerten", null)
                 .create();
+        dialog.setOnCancelListener(ignored -> {
+            if (!isChangingConfigurations()) {
+                clearRetainedQuiz();
+            }
+        });
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
                     if (question.type == QuizQuestion.Type.MULTIPLE_CHOICE) {
@@ -728,33 +861,69 @@ public final class MainActivity extends Activity {
 
     private void gradeFreeTextAnswer(Note note, QuizSession session, String apiKey,
                                      String response) {
-        showProgress("Antwort wird bewertet …");
-        executor.execute(() -> {
+        if (!showProgress("Antwort wird bewertet …")) {
+            return;
+        }
+        RetainedQuizState state = retainedQuizState;
+        synchronized (state) {
+            state.noteId = note.id;
+            state.session = session;
+            state.screen = QuizScreen.GRADING;
+            state.draftResponse = response;
+            state.feedback = null;
+            state.error = null;
+        }
+        state.quizExecutor.execute(() -> {
             try {
                 QuizSession.AnswerResult result = session.answerFreeText(response,
                         (question, answer) ->
                                 GeminiClient.gradeFreeTextAnswer(question, answer, apiKey));
-                runOnUiThread(() -> {
-                    hideProgress();
-                    showQuizFeedback(note, session, result, apiKey);
-                });
+                synchronized (state) {
+                    state.screen = QuizScreen.FEEDBACK;
+                    state.feedback = result;
+                    state.draftResponse = "";
+                    state.error = null;
+                }
             } catch (Exception exception) {
-                runOnUiThread(() -> {
-                    hideProgress();
-                    new AlertDialog.Builder(this)
-                            .setTitle("Antwort konnte nicht bewertet werden")
-                            .setMessage(usefulMessage(exception))
-                            .setNegativeButton("Quiz beenden", null)
-                            .setPositiveButton("Erneut versuchen", (dialog, which) ->
-                                    showQuizQuestion(note, session, apiKey, response))
-                            .show();
-                });
+                synchronized (state) {
+                    state.screen = QuizScreen.ERROR;
+                    state.feedback = null;
+                    state.draftResponse = response;
+                    state.error = usefulMessage(exception);
+                }
+            }
+            dispatchQuizUiUpdate(state);
+        });
+    }
+
+    private void showQuizRetryDialog(Note note, QuizSession session, String apiKey,
+                                    String response, String error) {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Antwort konnte nicht bewertet werden")
+                .setMessage(error)
+                .setNegativeButton("Quiz beenden",
+                        (ignored, which) -> clearRetainedQuiz())
+                .setPositiveButton("Erneut versuchen", (ignored, which) ->
+                        gradeFreeTextAnswer(note, session, apiKey, response))
+                .create();
+        dialog.setOnCancelListener(ignored -> {
+            if (!isChangingConfigurations()) {
+                clearRetainedQuiz();
             }
         });
+        dialog.show();
     }
 
     private void showQuizFeedback(Note note, QuizSession session,
                                   QuizSession.AnswerResult result, String apiKey) {
+        synchronized (retainedQuizState) {
+            retainedQuizState.noteId = note.id;
+            retainedQuizState.session = session;
+            retainedQuizState.screen = QuizScreen.FEEDBACK;
+            retainedQuizState.draftResponse = "";
+            retainedQuizState.feedback = result;
+            retainedQuizState.error = null;
+        }
         String title;
         switch (result.grade) {
             case CORRECT:
@@ -768,22 +937,36 @@ public final class MainActivity extends Activity {
                 break;
         }
         String message = result.feedback + "\n\nMusterantwort: " + result.question.answer;
-        new AlertDialog.Builder(this)
+        if (result.question.type == QuizQuestion.Type.FREE_TEXT) {
+            message += "\n\nErklärung: " + result.question.explanation;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(title)
                 .setMessage(message)
                 .setPositiveButton(session.hasNextQuestion()
-                        ? "Nächste Frage" : "Ergebnis anzeigen", (dialog, which) -> {
+                        ? "Nächste Frage" : "Ergebnis anzeigen", (ignored, which) -> {
+                    synchronized (retainedQuizState) {
+                        retainedQuizState.feedback = null;
+                    }
                     session.advance();
                     if (session.isComplete()) {
+                        clearRetainedQuiz();
                         showQuizSummary(session);
                     } else {
                         showQuizQuestion(note, session, apiKey, "");
                     }
                 })
-                .show();
+                .create();
+        dialog.setOnCancelListener(ignored -> {
+            if (!isChangingConfigurations()) {
+                clearRetainedQuiz();
+            }
+        });
+        dialog.show();
     }
 
     private void showQuizSummary(QuizSession session) {
+        clearRetainedQuiz();
         StringBuilder summary = new StringBuilder()
                 .append("Richtig: ")
                 .append(session.correctCount())
@@ -805,6 +988,34 @@ public final class MainActivity extends Activity {
                     .append("\n\n");
         }
         showContentDialog("Quiz abgeschlossen", summary.toString().trim());
+    }
+
+    private void clearRetainedQuiz() {
+        synchronized (retainedQuizState) {
+            retainedQuizState.clearQuiz();
+        }
+    }
+
+    private static void dispatchQuizUiUpdate(RetainedQuizState state) {
+        MainActivity target;
+        synchronized (state) {
+            target = state.activity;
+        }
+        if (target == null || target.isFinishing() || target.isDestroyed()) {
+            return;
+        }
+        target.runOnUiThread(() -> {
+            synchronized (state) {
+                if (state.activity != target) {
+                    return;
+                }
+            }
+            if (target.isFinishing() || target.isDestroyed()) {
+                return;
+            }
+            target.hideProgress();
+            target.restoreRetainedQuiz();
+        });
     }
 
     private void renderNotes() {
@@ -1501,5 +1712,32 @@ public final class MainActivity extends Activity {
 
     private void toast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private enum QuizScreen {
+        QUESTION,
+        GRADING,
+        FEEDBACK,
+        ERROR
+    }
+
+    private static final class RetainedQuizState {
+        final ExecutorService quizExecutor = Executors.newSingleThreadExecutor();
+        MainActivity activity;
+        String noteId;
+        QuizSession session;
+        QuizScreen screen;
+        String draftResponse = "";
+        QuizSession.AnswerResult feedback;
+        String error;
+
+        void clearQuiz() {
+            noteId = null;
+            session = null;
+            screen = null;
+            draftResponse = "";
+            feedback = null;
+            error = null;
+        }
     }
 }

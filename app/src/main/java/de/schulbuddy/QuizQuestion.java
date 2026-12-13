@@ -6,7 +6,10 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 final class QuizQuestion {
     enum Type {
@@ -44,12 +47,17 @@ final class QuizQuestion {
             throw new IllegalArgumentException("Quizfrage enthält ein leeres Pflichtfeld.");
         }
         List<String> copiedOptions = new ArrayList<>(options);
+        Set<String> normalizedOptions = new HashSet<>();
         for (int i = 0; i < copiedOptions.size(); i++) {
             String option = copiedOptions.get(i);
             if (option == null || option.trim().isEmpty()) {
                 throw new IllegalArgumentException("Antwortoption darf nicht leer sein.");
             }
-            copiedOptions.set(i, option.trim());
+            String normalizedOption = option.trim();
+            if (!normalizedOptions.add(normalizedOption.toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Antwortoptionen müssen eindeutig sein.");
+            }
+            copiedOptions.set(i, normalizedOption);
         }
         String normalizedAnswer = answer.trim();
         if (type == Type.MULTIPLE_CHOICE
