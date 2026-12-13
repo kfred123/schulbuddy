@@ -46,6 +46,7 @@ public class QuizFlowTest {
                 validated.getString("keywords"),
                 new ArrayList<>(Collections.singletonList(
                         new Note.Exercise("Eigene Aufgaben", "Zusatzaufgabe", 2L))),
+                new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "",
                 GeminiClient.parseQuizQuestions(validated));
         Note storedNote = Note.fromJson(note.toJson());
         QuizSession session = new QuizSession(storedNote.quizQuestions);

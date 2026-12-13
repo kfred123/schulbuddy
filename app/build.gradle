@@ -6,6 +6,8 @@ android {
     namespace 'de.schulbuddy'
     compileSdk 36
 
+    flavorDimensions += 'questionExtraction'
+
     defaultConfig {
         applicationId 'de.schulbuddy'
         minSdk 23
@@ -13,9 +15,22 @@ android {
         versionCode 1
         versionName '1.0'
     }
+
+    productFlavors {
+        base {
+            dimension 'questionExtraction'
+        }
+        nano {
+            dimension 'questionExtraction'
+            minSdk 26
+        }
+    }
 }
 
 dependencies {
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'androidx.exifinterface:exifinterface:1.4.1'
+    nanoImplementation 'com.google.mlkit:genai-prompt:1.0.0'
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.json:json:20240303'
+    testImplementation 'org.json:json:20250517'
 }
