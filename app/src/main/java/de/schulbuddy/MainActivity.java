@@ -29,6 +29,8 @@ import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import androidx.exifinterface.media.ExifInterface;
 
@@ -65,6 +67,7 @@ public final class MainActivity extends Activity {
     private String pendingGrade;
     private AlertDialog progressDialog;
     private QuestionModelStatus localQuestionModelStatus;
+    private OnBackInvokedCallback exerciseBackCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -110,6 +113,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        setExerciseBackEnabled(false);
         hideProgress();
         synchronized (retainedQuizState) {
             if (retainedQuizState.activity == this) {
@@ -135,6 +139,10 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        handleExerciseBack();
+    }
+
+    private void handleExerciseBack() {
         String noteId;
         ExerciseScreen screen;
         synchronized (retainedQuizState) {
@@ -155,7 +163,22 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void setExerciseBackEnabled(boolean enabled) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return;
+        }
+        if (enabled && exerciseBackCallback == null) {
+            exerciseBackCallback = this::handleExerciseBack;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, exerciseBackCallback);
+        } else if (!enabled && exerciseBackCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(exerciseBackCallback);
+            exerciseBackCallback = null;
+        }
+    }
+
     private void buildScreen() {
+        setExerciseBackEnabled(false);
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
         int systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
@@ -1217,6 +1240,7 @@ public final class MainActivity extends Activity {
             });
         }
         setContentView(scroll);
+        setExerciseBackEnabled(true);
         return page;
     }
 
