@@ -5,6 +5,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 
 final class Note {
@@ -50,6 +52,20 @@ final class Note {
         return QUESTION_STATUS_COMPLETE.equals(questionExtractionStatus);
     }
 
+    interface SaveAction {
+        void save() throws Exception;
+    }
+
+    void addExerciseAndSave(Exercise exercise, SaveAction save) throws Exception {
+        exercises.add(exercise);
+        try {
+            save.save();
+        } catch (Exception exception) {
+            exercises.remove(exercise);
+            throw exception;
+        }
+    }
+
     void updateRecognizedText(String text) {
         if (!recognizedText.equals(text)) {
             recognizedText = text;
@@ -63,10 +79,7 @@ final class Note {
     JSONObject toJson() throws JSONException {
         JSONArray exerciseArray = new JSONArray();
         for (Exercise exercise : exercises) {
-            exerciseArray.put(new JSONObject()
-                    .put("prompt", exercise.prompt)
-                    .put("text", exercise.text)
-                    .put("createdAt", exercise.createdAt));
+            exerciseArray.put(exercise.toJson());
         }
         JSONArray questionArray = new JSONArray();
         for (Question question : questions) {
@@ -99,11 +112,7 @@ final class Note {
         List<Exercise> exercises = new ArrayList<>();
         if (exerciseArray != null) {
             for (int i = 0; i < exerciseArray.length(); i++) {
-                JSONObject exercise = exerciseArray.getJSONObject(i);
-                exercises.add(new Exercise(
-                        exercise.getString("prompt"),
-                        exercise.getString("text"),
-                        exercise.getLong("createdAt")));
+                exercises.add(Exercise.fromJson(exerciseArray.getJSONObject(i)));
             }
         }
         JSONArray questionArray = json.optJSONArray("questions");
@@ -166,11 +175,69 @@ final class Note {
         final String prompt;
         final String text;
         final long createdAt;
+        final List<QuizQuestion> quizQuestions;
 
         Exercise(String prompt, String text, long createdAt) {
             this.prompt = prompt;
             this.text = text;
             this.createdAt = createdAt;
+            this.quizQuestions = null;
+        }
+
+        Exercise(String prompt, List<QuizQuestion> quizQuestions, long createdAt) {
+            if (quizQuestions == null || quizQuestions.size() < 3 || quizQuestions.size() > 5) {
+                throw new IllegalArgumentException("Ungültige Anzahl an Übungsfragen.");
+            }
+            EnumSet<QuizQuestion.Type> types = EnumSet.noneOf(QuizQuestion.Type.class);
+            for (QuizQuestion question : quizQuestions) {
+                if (question == null) {
+                    throw new IllegalArgumentException("Ungültige Übungsfrage.");
+                }
+                types.add(question.type);
+            }
+            if (types.size() != QuizQuestion.Type.values().length) {
+                throw new IllegalArgumentException("Übungsaufgaben benötigen beide Fragetypen.");
+            }
+            this.prompt = prompt;
+            this.text = null;
+            this.createdAt = createdAt;
+            this.quizQuestions = Collections.unmodifiableList(new ArrayList<>(quizQuestions));
+        }
+
+        boolean isInteractive() {
+            return quizQuestions != null;
+        }
+
+        JSONObject toJson() throws JSONException {
+            JSONObject json = new JSONObject().put("prompt", prompt).put("createdAt", createdAt);
+            if (isInteractive()) {
+                JSONArray questions = new JSONArray();
+                for (QuizQuestion question : quizQuestions) {
+                    questions.put(question.toJson());
+                }
+                json.put("quizQuestions", questions);
+            } else {
+                json.put("text", text);
+            }
+            return json;
+        }
+
+        static Exercise fromJson(JSONObject json) throws JSONException {
+            String prompt = json.getString("prompt");
+            long createdAt = json.getLong("createdAt");
+            if (!json.has("quizQuestions")) {
+                return new Exercise(prompt, json.getString("text"), createdAt);
+            }
+            JSONArray array = json.getJSONArray("quizQuestions");
+            List<QuizQuestion> questions = new ArrayList<>();
+            for (int i = 0; i < array.length(); i++) {
+                questions.add(QuizQuestion.fromJson(array.getJSONObject(i)));
+            }
+            try {
+                return new Exercise(prompt, questions, createdAt);
+            } catch (IllegalArgumentException exception) {
+                throw new JSONException(exception.getMessage());
+            }
         }
     }
 }

@@ -13,7 +13,8 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Fragen auf Wunsch mit Gemini in der Cloud erkennen; dabei wird der erkannte Text nur nach ausdrücklicher Zustimmung übertragen.
 - Fotos nur nach gesonderter Zustimmung für Texterkennung, Zusammenfassung, Stichwörter und passende Quizfragen an Gemini übertragen.
 - Hefteinträge, OCR-Text, extrahierte Fragen, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
-- Übungsaufgaben nach einer eigenen Freitextvorgabe erstellen.
+- Übungsaufgaben nach einer eigenen Freitextvorgabe erstellen, je Lauf auflisten und
+  Frage für Frage bearbeiten; ältere Textläufe bleiben lesbar.
 - API-Schlüssel sowie lokal gespeicherte Hefteinträge und Fotos mit Android Keystore und AES-256-GCM verschlüsseln.
 - Android-Cloud-Backups und Geräteübertragungen persönlicher Inhalte ausschließen.
 
@@ -122,10 +123,11 @@ die Schulregeln, geltende Datenschutzpflichten sowie Googles aktuelle Bedingunge
 Die App richtet weder ein Backend noch eine Google-Kontoanmeldung ein und prüft keine
 Schulrichtlinien.
 
-Beim Start eines Quiz fragt die App einmalig für diese Quizsitzung nach Zustimmung zur
-Freitextbewertung. Multiple-Choice-Antworten werden lokal geprüft. Nach Zustimmung sendet
-die App für jede Freitextfrage nur die Frage, die eingegebene Antwort und die Musterantwort
-zur Bewertung an Gemini; Antworten und Ergebnisse werden nicht dauerhaft gespeichert.
+Beim Start eines Quiz oder einer Übungsgruppe fragt die App einmalig für die jeweilige
+Sitzung nach Zustimmung zur Freitextbewertung. Multiple-Choice-Antworten werden lokal
+geprüft. Nach Zustimmung sendet die App für jede Freitextfrage nur die Frage, die
+eingegebene Antwort und die Musterantwort zur Bewertung an Gemini. Antworten und
+Ergebnisse werden nicht dauerhaft gespeichert; beim Verlassen beginnt ein Lauf erneut.
 
 Hefteinträge, Fotos und API-Schlüssel werden lokal verschlüsselt gespeichert; Android-
 Cloud-Backups und Geräteübertragungen für App-Daten sind deaktiviert. Die Verschlüsselung

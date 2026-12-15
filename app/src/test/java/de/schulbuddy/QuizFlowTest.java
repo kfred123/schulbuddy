@@ -7,10 +7,12 @@ import org.junit.Test;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertFalse;
 
 public class QuizFlowTest {
     @Test
@@ -77,5 +79,44 @@ public class QuizFlowTest {
     public void invalidAnalysisCannotProduceQuizDataForNoteCreation() {
         assertThrows(IOException.class,
                 () -> GeminiClient.parseAnalysisResponse("{}"));
+    }
+
+    @Test
+    public void savedExerciseRunsAreIndependentOfAnalysisQuizAndRetryFailures() throws Exception {
+        QuizQuestion choice = new QuizQuestion(QuizQuestion.Type.MULTIPLE_CHOICE, "Frage?",
+                Arrays.asList("Ja", "Nein"), "Ja", "Erklärung");
+        QuizQuestion free = new QuizQuestion(QuizQuestion.Type.FREE_TEXT, "Warum?",
+                Collections.emptyList(), "Darum", "Erklärung");
+        Note note = new Note("id", "Mathe", "5", 1L, "photo", "Text", "", "",
+                new ArrayList<>(Collections.singletonList(new Note.Exercise("Wunsch",
+                        Arrays.asList(choice, free, choice), 2L))),
+                new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "",
+                new ArrayList<>(Collections.singletonList(free)));
+        Note restored = Note.fromJson(note.toJson());
+        QuizSession exercise = new QuizSession(restored.exercises.get(0).quizQuestions);
+        QuizSession analysis = new QuizSession(restored.quizQuestions);
+
+        assertThrows(IllegalArgumentException.class, () -> exercise.answerMultipleChoice(""));
+        assertEquals(QuizSession.Grade.INCORRECT, exercise.answerMultipleChoice("Nein").grade);
+        exercise.advance();
+        assertThrows(IllegalStateException.class, () -> exercise.answerFreeText("Antwort",
+                (question, response) -> { throw new AssertionError("Keine Zustimmung"); }));
+        exercise.grantFreeTextConsent();
+        assertThrows(IllegalArgumentException.class, () -> exercise.answerFreeText(" ",
+                (question, response) -> { throw new AssertionError("Leere Antwort"); }));
+        assertThrows(IOException.class, () -> exercise.answerFreeText("Antwort",
+                (question, response) -> { throw new IOException("Fehler"); }));
+        assertFalse(exercise.hasAnsweredCurrentQuestion());
+        assertEquals(QuizSession.Grade.PARTIAL, exercise.answerFreeText("Antwort",
+                (question, response) ->
+                        new QuizSession.Evaluation(QuizSession.Grade.PARTIAL, "Hinweis")).grade);
+        exercise.advance();
+        assertEquals(QuizSession.Grade.CORRECT, exercise.answerMultipleChoice("Ja").grade);
+        exercise.advance();
+        assertTrue(exercise.isComplete());
+        assertEquals(1, analysis.currentQuestionNumber());
+        assertFalse(analysis.hasAnsweredCurrentQuestion());
+        assertEquals(1, new QuizSession(restored.exercises.get(0).quizQuestions)
+                .currentQuestionNumber());
     }
 }

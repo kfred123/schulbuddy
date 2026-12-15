@@ -50,6 +50,28 @@ public class GeminiClientTest {
     }
 
     @Test
+    public void exerciseGenerationUsesPromptAndValidatesStructuredQuestions() throws Exception {
+        Note note = new Note("id", "Mathe", "5", 1L, "photo", "Lernstoff", "Kurz", "",
+                java.util.Collections.emptyList(), java.util.Collections.emptyList(),
+                Note.QUESTION_STATUS_NOT_RUN, "", java.util.Collections.emptyList());
+        JSONObject request = GeminiClient.exerciseRequest(note, "Brüche üben");
+        String prompt = request.getJSONArray("contents").getJSONObject(0)
+                .getJSONArray("parts").getJSONObject(0).getString("text");
+        assertTrue(prompt.contains("Brüche üben"));
+        assertTrue(prompt.contains("Lernstoff"));
+        assertEquals("application/json", request.getJSONObject("generationConfig")
+                .getString("responseMimeType"));
+        assertEquals(3, GeminiClient.parseExerciseResponse(validAnalysis().toString()).size());
+
+        assertThrows(IOException.class, () -> GeminiClient.parseExerciseResponse("kein JSON"));
+        assertThrows(IOException.class, () -> GeminiClient.parseExerciseResponse("{}"));
+        JSONObject invalid = validAnalysis();
+        invalid.getJSONArray("quizQuestions").getJSONObject(0).put("answer", "Fehlt");
+        assertThrows(IOException.class,
+                () -> GeminiClient.parseExerciseResponse(invalid.toString()));
+    }
+
+    @Test
     public void freeTextRequestContainsOnlyQuestionExpectedAnswerAndStudentAnswer()
             throws Exception {
         QuizQuestion question = new QuizQuestion(
