@@ -5,6 +5,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -47,6 +48,20 @@ public class GeminiClientTest {
 
         assertThrows(IOException.class,
                 () -> GeminiClient.parseAnalysisResponse(analysis.toString()));
+    }
+
+    @Test
+    public void timeoutFailureIdentifiesPhaseDurationAndTimeoutLimits() {
+        SocketTimeoutException cause = new SocketTimeoutException("timeout");
+
+        IOException failure = GeminiClient.timeoutFailure(
+                "auf die Antwort von Gemini warten", 60_012, cause);
+
+        assertTrue(failure.getMessage().contains("auf die Antwort von Gemini warten"));
+        assertTrue(failure.getMessage().contains("60012 ms"));
+        assertTrue(failure.getMessage().contains("Verbindungs-Timeout 20 s"));
+        assertTrue(failure.getMessage().contains("Antwort-Timeout 60 s"));
+        assertEquals(cause, failure.getCause());
     }
 
     @Test

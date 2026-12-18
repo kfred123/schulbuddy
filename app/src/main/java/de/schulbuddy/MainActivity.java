@@ -3,6 +3,8 @@ package de.schulbuddy;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -13,8 +15,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
 import android.text.InputType;
 import android.util.AtomicFile;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -23,6 +27,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -37,10 +42,12 @@ import androidx.exifinterface.media.ExifInterface;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.ArrayList;
@@ -195,8 +202,19 @@ public final class MainActivity extends Activity {
         int sidePadding = dp(22);
         page.setPadding(sidePadding, dp(24), sidePadding, dp(32));
 
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
         TextView eyebrow = text("DEIN LERNPLATZ", 11, BLUE, true);
-        page.addView(eyebrow);
+        header.addView(eyebrow, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView menuButton = text("⋮", 24, TEXT, true);
+        menuButton.setGravity(Gravity.CENTER);
+        menuButton.setContentDescription("Menü");
+        menuButton.setClickable(true);
+        menuButton.setOnClickListener(this::showOverflowMenu);
+        header.addView(menuButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        page.addView(header);
         TextView title = text("Schulbuddy", 30, TEXT, true);
         title.setPadding(0, dp(5), 0, dp(4));
         page.addView(title);
@@ -244,6 +262,89 @@ public final class MainActivity extends Activity {
             });
         }
         setContentView(scroll);
+    }
+
+    private void showOverflowMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add("Logs anzeigen");
+        menu.setOnMenuItemClickListener(item -> {
+            showAppLogs();
+            return true;
+        });
+        menu.show();
+    }
+
+    private void showAppLogs() {
+        if (!showProgress("Logs werden geladen …")) {
+            return;
+        }
+        new Thread(() -> {
+            String logs;
+            try {
+                logs = readAppLogs();
+            } catch (Exception exception) {
+                logs = "Logs konnten nicht gelesen werden: " + usefulMessage(exception);
+            }
+            String result = logs.isEmpty() ? "Keine Logeinträge vorhanden." : logs;
+            postToScreen(() -> {
+                hideProgress();
+                showLogDialog(result);
+            });
+        }, "AppLogReader").start();
+    }
+
+    private static String readAppLogs() throws Exception {
+        String pid = String.valueOf(Process.myPid());
+        List<String> command = new ArrayList<>();
+        command.add("logcat");
+        command.add("-d");
+        command.add("-v");
+        command.add("threadtime");
+        command.add("-t");
+        command.add("1000");
+        boolean filterInLogcat = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N;
+        if (filterInLogcat) {
+            command.add("--pid=" + pid);
+        }
+        java.lang.Process process = new ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .start();
+        StringBuilder output = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                process.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            String pidToken = " " + pid + " ";
+            while ((line = reader.readLine()) != null) {
+                // Before Android 7, logcat has no --pid option, so filter threadtime lines here.
+                if (filterInLogcat || line.contains(pidToken)) {
+                    output.append(line).append('\n');
+                }
+            }
+        } finally {
+            process.destroy();
+        }
+        return output.toString().trim();
+    }
+
+    private void showLogDialog(String logs) {
+        TextView body = text(logs, 11, TEXT, false);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        body.setPadding(dp(16), dp(12), dp(16), dp(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        new AlertDialog.Builder(this)
+                .setTitle("App-Logs")
+                .setView(scroll)
+                .setNeutralButton("Kopieren", (dialog, which) -> {
+                    ClipboardManager clipboard =
+                            (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Schulbuddy-Logs", logs));
+                    toast("Logs kopiert.");
+                })
+                .setPositiveButton("Schließen", null)
+                .show();
     }
 
     private void showNoteDetailsDialog() {
@@ -383,10 +484,12 @@ public final class MainActivity extends Activity {
                     checkLocalQuestionModel(note, false);
                 });
             } catch (Exception exception) {
+                Log.e("GeminiPhotoAnalysis", "Neue Fotoanalyse fehlgeschlagen", exception);
                 postToScreen(() -> {
                     hideProgress();
                     showError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
-                            + "wurde nicht gespeichert. " + usefulMessage(exception));
+                            + "wurde nicht gespeichert. " + usefulMessage(exception)
+                            + "\n\n" + diagnosticDetails(exception));
                 });
             }
         });
@@ -442,10 +545,13 @@ public final class MainActivity extends Activity {
                     checkLocalQuestionModel(note, false);
                 });
             } catch (Exception exception) {
+                Log.e("GeminiPhotoAnalysis", "Analyse eines gespeicherten Fotos fehlgeschlagen",
+                        exception);
                 postToScreen(() -> {
                     hideProgress();
                     showError("Das Foto konnte nicht mit Gemini analysiert werden. "
-                            + usefulMessage(exception));
+                            + usefulMessage(exception) + "\n\n"
+                            + diagnosticDetails(exception));
                 });
             }
         });
@@ -2039,6 +2145,22 @@ public final class MainActivity extends Activity {
             return "Bitte prüfe deine Verbindung und den Gemini-API-Schlüssel.";
         }
         return message.length() > 400 ? message.substring(0, 400) + "…" : message;
+    }
+
+    private static String diagnosticDetails(Throwable throwable) {
+        StringBuilder types = new StringBuilder();
+        Throwable current = throwable;
+        int depth = 0;
+        while (current != null && depth < 4) {
+            if (types.length() > 0) {
+                types.append(" -> ");
+            }
+            types.append(current.getClass().getSimpleName());
+            current = current.getCause();
+            depth++;
+        }
+        return "Fehlertyp: " + types
+                + "\nVollständige Details: Android-Logcat mit Tag GeminiPhotoAnalysis.";
     }
 
     private TextView clickableText(String value, View.OnClickListener onClick) {
