@@ -3,6 +3,7 @@ package de.schulbuddy;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -13,6 +14,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.text.InputType;
 import android.util.AtomicFile;
 import android.util.TypedValue;
@@ -33,6 +35,7 @@ import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
 import androidx.exifinterface.media.ExifInterface;
+import androidx.core.content.FileProvider;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -40,6 +43,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
@@ -53,6 +57,11 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int PICK_IMAGE = 21;
+    private static final int CAPTURE_IMAGE = 22;
+    private static final String STATE_PENDING_SUBJECT = "pendingSubject";
+    private static final String STATE_PENDING_GRADE = "pendingGrade";
+    private static final String STATE_PENDING_CAMERA_FILE = "pendingCameraFile";
+    private static final String STATE_CAMERA_RESULT_PENDING = "cameraResultPending";
     private static final int BACKGROUND = Color.rgb(245, 247, 252);
     private static final int TEXT = Color.rgb(30, 40, 61);
     private static final int MUTED = Color.rgb(91, 103, 125);
@@ -65,6 +74,9 @@ public final class MainActivity extends Activity {
     private LinearLayout noteList;
     private String pendingSubject;
     private String pendingGrade;
+    private Uri pendingCameraPhotoUri;
+    private File pendingCameraPhotoFile;
+    private boolean cameraResultPending;
     private AlertDialog progressDialog;
     private QuestionModelStatus localQuestionModelStatus;
     private OnBackInvokedCallback exerciseBackCallback;
@@ -77,6 +89,8 @@ public final class MainActivity extends Activity {
                 ? (RetainedQuizState) retainedState : new RetainedQuizState();
         secureStorage = new SecureStorage(this);
         buildScreen();
+        restorePendingCameraPhoto(savedInstanceState);
+        cleanupStaleCameraPhotos();
         File imageDirectory = new File(getFilesDir(), "notes");
         if (!imageDirectory.exists() && !imageDirectory.mkdirs()) {
             showError("Der geschützte Speicher konnte nicht angelegt werden.");
@@ -96,9 +110,100 @@ public final class MainActivity extends Activity {
         restoreRetainedQuiz();
     }
 
+    private void restorePendingCameraPhoto(Bundle savedInstanceState) {
+        if (savedInstanceState == null) {
+            return;
+        }
+        pendingSubject = savedInstanceState.getString(STATE_PENDING_SUBJECT);
+        pendingGrade = savedInstanceState.getString(STATE_PENDING_GRADE);
+        if (!savedInstanceState.getBoolean(STATE_CAMERA_RESULT_PENDING)) {
+            return;
+        }
+        String path = savedInstanceState.getString(STATE_PENDING_CAMERA_FILE);
+        if (path == null) {
+            showError("Die laufende Kameraaufnahme konnte nicht wiederhergestellt werden.");
+            return;
+        }
+        try {
+            File cameraDirectory = new File(getCacheDir(), "camera").getCanonicalFile();
+            File imageFile = new File(path).getCanonicalFile();
+            if (!cameraDirectory.equals(imageFile.getParentFile())
+                    || !imageFile.getName().startsWith("capture-")
+                    || !imageFile.getName().endsWith(".jpg")) {
+                showError("Die laufende Kameraaufnahme konnte nicht sicher wiederhergestellt "
+                        + "werden.");
+                return;
+            }
+            pendingCameraPhotoFile = imageFile;
+            pendingCameraPhotoUri = FileProvider.getUriForFile(
+                    this, getPackageName() + ".fileprovider", imageFile);
+            cameraResultPending = true;
+        } catch (IOException | IllegalArgumentException exception) {
+            showError("Die laufende Kameraaufnahme konnte nicht wiederhergestellt werden.");
+        }
+    }
+
+    private void cleanupStaleCameraPhotos() {
+        File cameraDirectory = new File(getCacheDir(), "camera");
+        if (!cameraDirectory.exists()) {
+            return;
+        }
+        File[] files = cameraDirectory.listFiles();
+        if (files == null) {
+            showError("Temporäre Kameraaufnahmen konnten nicht geprüft werden.");
+            return;
+        }
+        for (File file : files) {
+            if ((cameraResultPending && pendingCameraPhotoFile != null
+                    && file.getName().equals(pendingCameraPhotoFile.getName()))
+                    || !file.isFile()
+                    || !file.getName().startsWith("capture-")
+                    || !file.getName().endsWith(".jpg")) {
+                continue;
+            }
+            if (!CameraPhotoFile.delete(file)) {
+                showError("Eine alte temporäre Kameraaufnahme konnte nicht gelöscht werden.");
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(STATE_PENDING_SUBJECT, pendingSubject);
+        outState.putString(STATE_PENDING_GRADE, pendingGrade);
+        outState.putBoolean(STATE_CAMERA_RESULT_PENDING, cameraResultPending);
+        if (cameraResultPending && pendingCameraPhotoFile != null) {
+            outState.putString(STATE_PENDING_CAMERA_FILE,
+                    pendingCameraPhotoFile.getAbsolutePath());
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == CAPTURE_IMAGE) {
+            cameraResultPending = false;
+            Uri uri = pendingCameraPhotoUri;
+            File imageFile = pendingCameraPhotoFile;
+            String subject = pendingSubject;
+            String grade = pendingGrade;
+            if (resultCode != RESULT_OK) {
+                clearPendingCameraPhoto();
+                if (subject != null && grade != null) {
+                    showPhotoSourceDialog();
+                }
+                return;
+            }
+            if (uri == null || subject == null || grade == null
+                    || !CameraPhotoFile.hasUsableOutput(true, imageFile)) {
+                clearPendingCameraPhoto();
+                showError("Die Kamera hat kein verwendbares Foto zurückgegeben.");
+                return;
+            }
+            startLocalOcr(uri, subject, grade);
+            return;
+        }
         if (requestCode == PICK_IMAGE && resultCode == RESULT_OK
                 && data != null && data.getData() != null) {
             Uri uri = data.getData();
@@ -277,9 +382,23 @@ public final class MainActivity extends Activity {
                     pendingSubject = subjectText;
                     pendingGrade = gradeText;
                     dialog.dismiss();
-                    openImagePicker();
+                    showPhotoSourceDialog();
                 }));
         dialog.show();
+    }
+
+    private void showPhotoSourceDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Foto hinzufügen")
+                .setItems(new String[]{"Galerie", "Kamera"}, (dialog, which) -> {
+                    if (which == 0) {
+                        openImagePicker();
+                    } else {
+                        openCamera();
+                    }
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
     }
 
     private void openImagePicker() {
@@ -293,8 +412,63 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void openCamera() {
+        File cameraDirectory = new File(getCacheDir(), "camera");
+        if (!cameraDirectory.exists() && !cameraDirectory.mkdirs()) {
+            showError("Der temporäre Kameraordner konnte nicht angelegt werden.");
+            return;
+        }
+        final File imageFile;
+        try {
+            imageFile = File.createTempFile("capture-", ".jpg", cameraDirectory);
+        } catch (IOException exception) {
+            showError("Für die Kameraaufnahme konnte keine temporäre Datei angelegt werden.");
+            return;
+        }
+        pendingCameraPhotoFile = imageFile;
+        final Uri imageUri;
+        try {
+            imageUri = FileProvider.getUriForFile(
+                    this, getPackageName() + ".fileprovider", imageFile);
+        } catch (IllegalArgumentException exception) {
+            clearPendingCameraPhoto();
+            showError("Die Kameraaufnahme konnte nicht sicher vorbereitet werden.");
+            return;
+        }
+        Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        intent.putExtra(MediaStore.EXTRA_OUTPUT, imageUri);
+        intent.setClipData(ClipData.newRawUri("camera photo", imageUri));
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        pendingCameraPhotoUri = imageUri;
+        cameraResultPending = true;
+        try {
+            startActivityForResult(intent, CAPTURE_IMAGE);
+        } catch (ActivityNotFoundException exception) {
+            clearPendingCameraPhoto();
+            showError("Auf diesem Gerät ist keine Kamera verfügbar.");
+        }
+    }
+
+    private void clearPendingCameraPhoto() {
+        File imageFile = pendingCameraPhotoFile;
+        pendingCameraPhotoUri = null;
+        pendingCameraPhotoFile = null;
+        cameraResultPending = false;
+        if (!CameraPhotoFile.delete(imageFile)) {
+            toast("Die temporäre Kameraaufnahme konnte nicht gelöscht werden.");
+        }
+    }
+
+    private void clearPendingCameraPhoto(Uri uri) {
+        if (uri != null && uri.equals(pendingCameraPhotoUri)) {
+            clearPendingCameraPhoto();
+        }
+    }
+
     private void startLocalOcr(Uri uri, String subject, String grade) {
         if (!showProgress("Foto wird lokal ausgelesen …")) {
+            clearPendingCameraPhoto(uri);
             return;
         }
         executor.execute(() -> {
@@ -307,6 +481,7 @@ public final class MainActivity extends Activity {
                 Note note = createNote(image, subject, grade, recognizedText, "", "");
                 postToScreen(() -> {
                     hideProgress();
+                    clearPendingCameraPhoto(uri);
                     renderNotes();
                     toast("Foto lokal ausgelesen und verschlüsselt gespeichert.");
                     checkLocalQuestionModel(note, false);
@@ -321,33 +496,44 @@ public final class MainActivity extends Activity {
     }
 
     private void showOcrFailure(Uri uri, String subject, String grade, Exception exception) {
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Foto konnte lokal nicht ausgelesen werden")
                 .setMessage(usefulMessage(exception)
                         + "\n\nDu kannst ein anderes Foto wählen oder das Foto nach "
                         + "separater Zustimmung an Google Gemini senden.")
-                .setNegativeButton("Schließen", null)
-                .setNeutralButton("Anderes Foto", (dialog, which) -> openImagePicker())
-                .setPositiveButton("Foto mit Gemini auslesen", (dialog, which) ->
+                .setNegativeButton("Schließen",
+                        (shown, which) -> clearPendingCameraPhoto(uri))
+                .setNeutralButton("Anderes Foto", (shown, which) -> {
+                    clearPendingCameraPhoto(uri);
+                    showPhotoSourceDialog();
+                })
+                .setPositiveButton("Foto mit Gemini auslesen", (shown, which) ->
                         showPhotoConsent(uri, subject, grade))
-                .show();
+                .create();
+        dialog.setOnCancelListener(ignored -> clearPendingCameraPhoto(uri));
+        dialog.show();
     }
 
     private void showPhotoConsent(Uri uri, String subject, String grade) {
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Foto an Google Gemini senden?")
                 .setMessage("Das Foto sowie Fach und Klassenstufe werden für Texterkennung, "
                         + "Zusammenfassung, Stichwörter und passende Quizfragen an Google "
                         + "Gemini übertragen. "
                         + "Vermeide persönliche Schülerdaten. Die Übertragung startet nur "
                         + "nach deiner Bestätigung.")
-                .setNegativeButton("Abbrechen", null)
-                .setPositiveButton("Foto senden", (dialog, which) -> {
+                .setNegativeButton("Abbrechen",
+                        (shown, which) -> clearPendingCameraPhoto(uri))
+                .setPositiveButton("Foto senden", (shown, which) -> {
                     if (getApiKeyOrPrompt()) {
                         startImageAnalysis(uri, subject, grade);
+                    } else {
+                        clearPendingCameraPhoto(uri);
                     }
                 })
-                .show();
+                .create();
+        dialog.setOnCancelListener(ignored -> clearPendingCameraPhoto(uri));
+        dialog.show();
     }
 
     private void startImageAnalysis(Uri uri, String subject, String grade) {
@@ -355,15 +541,18 @@ public final class MainActivity extends Activity {
         try {
             apiKey = secureStorage.getApiKey();
         } catch (Exception exception) {
+            clearPendingCameraPhoto(uri);
             showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
                     + exception.getMessage());
             return;
         }
         if (apiKey == null || apiKey.isEmpty()) {
+            clearPendingCameraPhoto(uri);
             toast("Bitte zuerst in Gemini einen API-Schlüssel hinterlegen.");
             return;
         }
         if (!showProgress("Foto lesen und Inhalte indizieren …")) {
+            clearPendingCameraPhoto(uri);
             return;
         }
         executor.execute(() -> {
@@ -378,6 +567,7 @@ public final class MainActivity extends Activity {
                         keywords, quizQuestions);
                 postToScreen(() -> {
                     hideProgress();
+                    clearPendingCameraPhoto(uri);
                     renderNotes();
                     toast("Analyse und Quiz-Erstellung abgeschlossen.");
                     checkLocalQuestionModel(note, false);
@@ -385,6 +575,7 @@ public final class MainActivity extends Activity {
             } catch (Exception exception) {
                 postToScreen(() -> {
                     hideProgress();
+                    clearPendingCameraPhoto(uri);
                     showError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
                             + "wurde nicht gespeichert. " + usefulMessage(exception));
                 });
