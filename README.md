@@ -12,7 +12,7 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Extrahierte Fragen getrennt von neu generierten Übungsaufgaben speichern.
 - Fragen auf Wunsch mit Gemini in der Cloud erkennen; dabei wird der erkannte Text nur nach ausdrücklicher Zustimmung übertragen.
 - Fotos nur nach gesonderter Zustimmung für Texterkennung, Zusammenfassung, Stichwörter und passende Quizfragen an Gemini übertragen.
-- Unter **⋮ → Logs anzeigen** lassen sich die letzten zehn Fehler der Gemini-Fotoanalyse seit dem App-Start ansehen und kopieren. Die App speichert diese Diagnoseeinträge nur im Arbeitsspeicher, ohne Fotos, Lerntexte oder API-Schlüssel.
+- Unter **⋮ → Logs anzeigen** lassen sich die letzten zehn Diagnoseeinträge der Gemini-Fotoanalyse ansehen und kopieren, auch nach einem App-Neustart. Die App speichert Start- und Fehlereinträge lokal, ohne Fotos, Lerntexte oder API-Schlüssel. Der Fehlerdialog öffnet den zugehörigen Eintrag auch direkt.
 - Hefteinträge, OCR-Text, extrahierte Fragen, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
 - Übungsaufgaben nach einer eigenen Freitextvorgabe erstellen, je Lauf auflisten und
   Frage für Frage bearbeiten; ältere Textläufe bleiben lesbar.

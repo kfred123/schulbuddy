@@ -56,8 +56,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final String PHOTO_ANALYSIS_TAG = "GeminiPhotoAnalysis";
-    private static final AppDiagnostics DIAGNOSTICS = new AppDiagnostics();
+    private static AppDiagnostics diagnostics;
     private static final int PICK_IMAGE = 21;
     private static final int BACKGROUND = Color.rgb(245, 247, 252);
     private static final int TEXT = Color.rgb(30, 40, 61);
@@ -78,6 +77,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (diagnostics == null) {
+            diagnostics = new AppDiagnostics(getSharedPreferences("photo_diagnostics", MODE_PRIVATE));
+        }
         Object retainedState = getLastNonConfigurationInstance();
         retainedQuizState = retainedState instanceof RetainedQuizState
                 ? (RetainedQuizState) retainedState : new RetainedQuizState();
@@ -275,13 +277,15 @@ public final class MainActivity extends Activity {
 
     private void showAppLogs() {
         if (canStartOperation()) {
-            showLogDialog(DIAGNOSTICS.snapshot());
+            showLogDialog(diagnostics.snapshot());
         }
     }
 
     private void showLogDialog(String logs) {
-        TextView body = text(logs.isEmpty() ? "Keine Diagnoseeinträge seit dem App-Start." : logs,
-                11, TEXT, false);
+        TextView body = text(logs.isEmpty()
+                ? "Noch keine Diagnoseeinträge. Starte eine Fotoanalyse mit Gemini. "
+                        + "Die lokale Texterkennung erzeugt hier keinen Eintrag."
+                : logs, 11, TEXT, false);
         body.setTypeface(Typeface.MONOSPACE);
         body.setTextIsSelectable(true);
         body.setPadding(dp(16), dp(12), dp(16), dp(12));
@@ -423,6 +427,7 @@ public final class MainActivity extends Activity {
             return;
         }
         executor.execute(() -> {
+            diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (neues Foto)");
             try {
                 byte[] image = readAndResizeImage(uri);
                 JSONObject analysis = GeminiClient.analyze(image, apiKey, subject, grade);
@@ -439,12 +444,11 @@ public final class MainActivity extends Activity {
                     checkLocalQuestionModel(note, false);
                 });
             } catch (Exception exception) {
-                logPhotoFailure("Neue Fotoanalyse fehlgeschlagen", exception);
+                String entry = logPhotoFailure("Neue Fotoanalyse fehlgeschlagen", exception);
                 postToScreen(() -> {
                     hideProgress();
-                    showError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
-                            + "wurde nicht gespeichert. " + usefulMessage(exception)
-                            + "\n\n" + diagnosticDetails(exception));
+                    showPhotoError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
+                            + "wurde nicht gespeichert. " + usefulMessage(exception), entry);
                 });
             }
         });
@@ -484,6 +488,7 @@ public final class MainActivity extends Activity {
             return;
         }
         executor.execute(() -> {
+            diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (gespeichertes Foto)");
             try {
                 byte[] image = readStoredImage(note.imageFile);
                 JSONObject analysis = GeminiClient.analyze(
@@ -500,13 +505,12 @@ public final class MainActivity extends Activity {
                     checkLocalQuestionModel(note, false);
                 });
             } catch (Exception exception) {
-                logPhotoFailure("Analyse eines gespeicherten Fotos fehlgeschlagen",
+                String entry = logPhotoFailure("Analyse eines gespeicherten Fotos fehlgeschlagen",
                         exception);
                 postToScreen(() -> {
                     hideProgress();
-                    showError("Das Foto konnte nicht mit Gemini analysiert werden. "
-                            + usefulMessage(exception) + "\n\n"
-                            + diagnosticDetails(exception));
+                    showPhotoError("Das Foto konnte nicht mit Gemini analysiert werden. "
+                            + usefulMessage(exception), entry);
                 });
             }
         });
@@ -2102,24 +2106,19 @@ public final class MainActivity extends Activity {
         return message.length() > 400 ? message.substring(0, 400) + "…" : message;
     }
 
-    private static void logPhotoFailure(String operation, Throwable failure) {
-        Log.e(PHOTO_ANALYSIS_TAG, DIAGNOSTICS.recordFailure(operation, failure));
+    private static String logPhotoFailure(String operation, Throwable failure) {
+        String entry = diagnostics.recordFailure(operation, failure);
+        Log.e(AppDiagnostics.TAG, entry);
+        return entry;
     }
 
-    private static String diagnosticDetails(Throwable throwable) {
-        StringBuilder types = new StringBuilder();
-        Throwable current = throwable;
-        int depth = 0;
-        while (current != null && depth < 4) {
-            if (types.length() > 0) {
-                types.append(" -> ");
-            }
-            types.append(current.getClass().getSimpleName());
-            current = current.getCause();
-            depth++;
-        }
-        return "Fehlertyp: " + types
-                + "\nDiagnose: ⋮ → Logs anzeigen.";
+    private void showPhotoError(String message, String entry) {
+        new AlertDialog.Builder(this)
+                .setTitle("Schulbuddy")
+                .setMessage(message)
+                .setNeutralButton("Diagnose anzeigen", (dialog, which) -> showLogDialog(entry))
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     private TextView clickableText(String value, View.OnClickListener onClick) {

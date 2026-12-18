@@ -98,6 +98,15 @@ public class GeminiClientTest {
     }
 
     @Test
+    public void appDiagnosticsShowAnalysisStartEvenWithoutFailure() {
+        AppDiagnostics diagnostics = new AppDiagnostics();
+        diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (gespeichertes Foto)");
+
+        assertTrue(diagnostics.snapshot()
+                .contains("Gemini-Fotoanalyse gestartet (gespeichertes Foto)"));
+    }
+
+    @Test
     public void exerciseGenerationUsesPromptAndValidatesStructuredQuestions() throws Exception {
         Note note = new Note("id", "Mathe", "5", 1L, "photo", "Lernstoff", "Kurz", "",
                 java.util.Collections.emptyList(), java.util.Collections.emptyList(),
