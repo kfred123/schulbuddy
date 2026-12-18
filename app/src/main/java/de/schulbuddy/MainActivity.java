@@ -15,7 +15,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Process;
 import android.text.InputType;
 import android.util.AtomicFile;
 import android.util.Log;
@@ -42,12 +41,10 @@ import androidx.exifinterface.media.ExifInterface;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.ArrayList;
@@ -59,6 +56,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    private static final String PHOTO_ANALYSIS_TAG = "GeminiPhotoAnalysis";
+    private static final AppDiagnostics DIAGNOSTICS = new AppDiagnostics();
     private static final int PICK_IMAGE = 21;
     private static final int BACKGROUND = Color.rgb(245, 247, 252);
     private static final int TEXT = Color.rgb(30, 40, 61);
@@ -275,76 +274,32 @@ public final class MainActivity extends Activity {
     }
 
     private void showAppLogs() {
-        if (!showProgress("Logs werden geladen …")) {
-            return;
+        if (canStartOperation()) {
+            showLogDialog(DIAGNOSTICS.snapshot());
         }
-        new Thread(() -> {
-            String logs;
-            try {
-                logs = readAppLogs();
-            } catch (Exception exception) {
-                logs = "Logs konnten nicht gelesen werden: " + usefulMessage(exception);
-            }
-            String result = logs.isEmpty() ? "Keine Logeinträge vorhanden." : logs;
-            postToScreen(() -> {
-                hideProgress();
-                showLogDialog(result);
-            });
-        }, "AppLogReader").start();
-    }
-
-    private static String readAppLogs() throws Exception {
-        String pid = String.valueOf(Process.myPid());
-        List<String> command = new ArrayList<>();
-        command.add("logcat");
-        command.add("-d");
-        command.add("-v");
-        command.add("threadtime");
-        command.add("-t");
-        command.add("1000");
-        boolean filterInLogcat = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N;
-        if (filterInLogcat) {
-            command.add("--pid=" + pid);
-        }
-        java.lang.Process process = new ProcessBuilder(command)
-                .redirectErrorStream(true)
-                .start();
-        StringBuilder output = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                process.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            String pidToken = " " + pid + " ";
-            while ((line = reader.readLine()) != null) {
-                // Before Android 7, logcat has no --pid option, so filter threadtime lines here.
-                if (filterInLogcat || line.contains(pidToken)) {
-                    output.append(line).append('\n');
-                }
-            }
-        } finally {
-            process.destroy();
-        }
-        return output.toString().trim();
     }
 
     private void showLogDialog(String logs) {
-        TextView body = text(logs, 11, TEXT, false);
+        TextView body = text(logs.isEmpty() ? "Keine Diagnoseeinträge seit dem App-Start." : logs,
+                11, TEXT, false);
         body.setTypeface(Typeface.MONOSPACE);
         body.setTextIsSelectable(true);
         body.setPadding(dp(16), dp(12), dp(16), dp(12));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(body);
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                 .setTitle("App-Logs")
                 .setView(scroll)
-                .setNeutralButton("Kopieren", (dialog, which) -> {
-                    ClipboardManager clipboard =
-                            (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Schulbuddy-Logs", logs));
-                    toast("Logs kopiert.");
-                })
-                .setPositiveButton("Schließen", null)
-                .show();
+                .setPositiveButton("Schließen", null);
+        if (!logs.isEmpty()) {
+            dialog.setNeutralButton("Kopieren", (window, which) -> {
+                ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                clipboard.setPrimaryClip(ClipData.newPlainText("Schulbuddy-Logs", logs));
+                toast("Logs kopiert.");
+            });
+        }
+        dialog.show();
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void showNoteDetailsDialog() {
@@ -484,7 +439,7 @@ public final class MainActivity extends Activity {
                     checkLocalQuestionModel(note, false);
                 });
             } catch (Exception exception) {
-                Log.e("GeminiPhotoAnalysis", "Neue Fotoanalyse fehlgeschlagen", exception);
+                logPhotoFailure("Neue Fotoanalyse fehlgeschlagen", exception);
                 postToScreen(() -> {
                     hideProgress();
                     showError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
@@ -545,7 +500,7 @@ public final class MainActivity extends Activity {
                     checkLocalQuestionModel(note, false);
                 });
             } catch (Exception exception) {
-                Log.e("GeminiPhotoAnalysis", "Analyse eines gespeicherten Fotos fehlgeschlagen",
+                logPhotoFailure("Analyse eines gespeicherten Fotos fehlgeschlagen",
                         exception);
                 postToScreen(() -> {
                     hideProgress();
@@ -2147,6 +2102,10 @@ public final class MainActivity extends Activity {
         return message.length() > 400 ? message.substring(0, 400) + "…" : message;
     }
 
+    private static void logPhotoFailure(String operation, Throwable failure) {
+        Log.e(PHOTO_ANALYSIS_TAG, DIAGNOSTICS.recordFailure(operation, failure));
+    }
+
     private static String diagnosticDetails(Throwable throwable) {
         StringBuilder types = new StringBuilder();
         Throwable current = throwable;
@@ -2160,7 +2119,7 @@ public final class MainActivity extends Activity {
             depth++;
         }
         return "Fehlertyp: " + types
-                + "\nVollständige Details: Android-Logcat mit Tag GeminiPhotoAnalysis.";
+                + "\nDiagnose: ⋮ → Logs anzeigen.";
     }
 
     private TextView clickableText(String value, View.OnClickListener onClick) {

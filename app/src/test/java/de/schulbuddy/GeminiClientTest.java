@@ -9,6 +9,7 @@ import java.net.SocketTimeoutException;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -62,6 +63,38 @@ public class GeminiClientTest {
         assertTrue(failure.getMessage().contains("Verbindungs-Timeout 20 s"));
         assertTrue(failure.getMessage().contains("Antwort-Timeout 60 s"));
         assertEquals(cause, failure.getCause());
+    }
+
+    @Test
+    public void appDiagnosticsKeepTimeoutDetailsButOmitRawExceptionMessages() {
+        AppDiagnostics diagnostics = new AppDiagnostics();
+        SocketTimeoutException cause = new SocketTimeoutException("uncensored transport detail");
+        cause.setStackTrace(new StackTraceElement[]{
+                new StackTraceElement("example.Transport", "readHeaders", "Transport.java", 22)
+        });
+        diagnostics.recordFailure("Gemini-Fotoanalyse", GeminiClient.timeoutFailure(
+                "auf die Antwort von Gemini warten", 60_117, cause));
+
+        String logs = diagnostics.snapshot();
+        assertTrue(logs.contains("Gemini-Fotoanalyse"));
+        assertTrue(logs.contains("auf die Antwort von Gemini warten (60117 ms"));
+        assertTrue(logs.contains("SocketTimeoutException"));
+        assertTrue(logs.contains("example.Transport.readHeaders(Transport.java:22)"));
+        assertFalse(logs.contains("uncensored transport detail"));
+    }
+
+    @Test
+    public void appDiagnosticsDiscardOldestEntryWhenFull() {
+        AppDiagnostics diagnostics = new AppDiagnostics();
+        diagnostics.recordFailure("Alter Fehler", new IOException());
+        for (int i = 0; i < 10; i++) {
+            diagnostics.recordFailure("Fotoanalyse " + i, new IOException());
+        }
+
+        String logs = diagnostics.snapshot();
+        assertFalse(logs.contains("Alter Fehler"));
+        assertTrue(logs.indexOf("Fotoanalyse 0") < logs.indexOf("Fotoanalyse 9"));
+        assertTrue(logs.contains("Fotoanalyse 0"));
     }
 
     @Test

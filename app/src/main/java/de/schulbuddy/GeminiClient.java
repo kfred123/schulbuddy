@@ -267,12 +267,18 @@ final class GeminiClient {
         }
     }
 
-    static IOException timeoutFailure(String phase, long elapsedMs,
-                                       SocketTimeoutException cause) {
-        return new IOException("Zeitüberschreitung beim Versuch, " + phase + " ("
-                + elapsedMs + " ms vergangen; Verbindungs-Timeout "
-                + CONNECT_TIMEOUT_MS / 1_000 + " s, Antwort-Timeout "
-                + READ_TIMEOUT_MS / 1_000 + " s).", cause);
+    static RequestTimeout timeoutFailure(String phase, long elapsedMs,
+                                        SocketTimeoutException cause) {
+        return new RequestTimeout(phase, elapsedMs, cause);
+    }
+
+    static final class RequestTimeout extends IOException {
+        private RequestTimeout(String phase, long elapsedMs, SocketTimeoutException cause) {
+            super("Zeitüberschreitung beim Versuch, " + phase + " ("
+                    + elapsedMs + " ms vergangen; Verbindungs-Timeout "
+                    + CONNECT_TIMEOUT_MS / 1_000 + " s, Antwort-Timeout "
+                    + READ_TIMEOUT_MS / 1_000 + " s).", cause);
+        }
     }
 
     private static String getFirstText(JSONObject response) throws IOException, JSONException {
