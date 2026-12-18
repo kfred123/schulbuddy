@@ -56,12 +56,12 @@ public class GeminiClientTest {
         SocketTimeoutException cause = new SocketTimeoutException("timeout");
 
         IOException failure = GeminiClient.timeoutFailure(
-                "auf die Antwort von Gemini warten", 60_012, cause);
+                "auf die Antwort von Gemini warten", 120_012, 120_000, cause);
 
         assertTrue(failure.getMessage().contains("auf die Antwort von Gemini warten"));
-        assertTrue(failure.getMessage().contains("60012 ms"));
+        assertTrue(failure.getMessage().contains("120012 ms"));
         assertTrue(failure.getMessage().contains("Verbindungs-Timeout 20 s"));
-        assertTrue(failure.getMessage().contains("Antwort-Timeout 60 s"));
+        assertTrue(failure.getMessage().contains("Antwort-Timeout 120 s"));
         assertEquals(cause, failure.getCause());
     }
 
@@ -73,11 +73,12 @@ public class GeminiClientTest {
                 new StackTraceElement("example.Transport", "readHeaders", "Transport.java", 22)
         });
         diagnostics.recordFailure("Gemini-Fotoanalyse", GeminiClient.timeoutFailure(
-                "auf die Antwort von Gemini warten", 60_117, cause));
+                "auf die Antwort von Gemini warten", 60_117, 60_000, cause));
 
         String logs = diagnostics.snapshot();
         assertTrue(logs.contains("Gemini-Fotoanalyse"));
         assertTrue(logs.contains("auf die Antwort von Gemini warten (60117 ms"));
+        assertTrue(logs.contains("Antwort-Timeout 60 s"));
         assertTrue(logs.contains("SocketTimeoutException"));
         assertTrue(logs.contains("example.Transport.readHeaders(Transport.java:22)"));
         assertFalse(logs.contains("uncensored transport detail"));

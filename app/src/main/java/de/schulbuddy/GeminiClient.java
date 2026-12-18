@@ -25,6 +25,7 @@ final class GeminiClient {
     private static final int MAX_RESPONSE_BYTES = 1_000_000;
     private static final int CONNECT_TIMEOUT_MS = 20_000;
     private static final int READ_TIMEOUT_MS = 60_000;
+    private static final int PHOTO_READ_TIMEOUT_MS = 120_000;
 
     static JSONObject analyze(byte[] image, String apiKey, String subject, String grade)
             throws IOException, JSONException {
@@ -54,7 +55,7 @@ final class GeminiClient {
                         .put("responseMimeType", "application/json")
                         .put("temperature", 0.2)
                         .put("maxOutputTokens", 4096));
-        JSONObject response = sendRequest(request, apiKey);
+        JSONObject response = sendRequest(request, apiKey, PHOTO_READ_TIMEOUT_MS);
         return parseAnalysisResponse(getFirstText(response));
     }
 
@@ -223,11 +224,16 @@ final class GeminiClient {
 
     private static JSONObject sendRequest(JSONObject body, String apiKey)
             throws IOException, JSONException {
+        return sendRequest(body, apiKey, READ_TIMEOUT_MS);
+    }
+
+    private static JSONObject sendRequest(JSONObject body, String apiKey, int readTimeoutMs)
+            throws IOException, JSONException {
         URL url = new URL(ENDPOINT);
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
         connection.setRequestMethod("POST");
         connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(READ_TIMEOUT_MS);
+        connection.setReadTimeout(readTimeoutMs);
         connection.setInstanceFollowRedirects(false);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -261,23 +267,24 @@ final class GeminiClient {
             return new JSONObject(readResponse(connection.getInputStream()));
         } catch (SocketTimeoutException exception) {
             long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000;
-            throw timeoutFailure(phase, elapsedMs, exception);
+            throw timeoutFailure(phase, elapsedMs, connection.getReadTimeout(), exception);
         } finally {
             connection.disconnect();
         }
     }
 
-    static RequestTimeout timeoutFailure(String phase, long elapsedMs,
+    static RequestTimeout timeoutFailure(String phase, long elapsedMs, int readTimeoutMs,
                                         SocketTimeoutException cause) {
-        return new RequestTimeout(phase, elapsedMs, cause);
+        return new RequestTimeout(phase, elapsedMs, readTimeoutMs, cause);
     }
 
     static final class RequestTimeout extends IOException {
-        private RequestTimeout(String phase, long elapsedMs, SocketTimeoutException cause) {
+        private RequestTimeout(String phase, long elapsedMs, int readTimeoutMs,
+                               SocketTimeoutException cause) {
             super("Zeitüberschreitung beim Versuch, " + phase + " ("
                     + elapsedMs + " ms vergangen; Verbindungs-Timeout "
                     + CONNECT_TIMEOUT_MS / 1_000 + " s, Antwort-Timeout "
-                    + READ_TIMEOUT_MS / 1_000 + " s).", cause);
+                    + readTimeoutMs / 1_000 + " s).", cause);
         }
     }
 
