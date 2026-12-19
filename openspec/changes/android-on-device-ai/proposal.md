@@ -2,14 +2,15 @@
 
 ## Why
 
-Schulbuddy benötigt heute einen Gemini-API-Schlüssel und eine Internetverbindung, um ein Hefteintragsfoto auszulesen. Ein lokaler Erkennungsweg soll Schulmaterial ohne Übertragung verarbeiten und vorhandene Fragen dort extrahieren, wo das Gerät lokale KI unterstützt.
+Vier getrennte KI-Aktionen auf einer Hefteintragskarte sind unübersichtlich, und lokale KI kann bisher keine neuen Übungsaufgaben erstellen. Nutzer sollen Übungsaufgaben über eine klare Auswahl lokal oder mit Gemini erzeugen sowie ein gespeichertes Foto gezielt erneut auslesen können.
 
 ## What Changes
 
-- Fotos standardmäßig offline auslesen und Hefteinträge auch ohne Schlüssel oder generierte Metadaten speichern.
-- Vorhandene Fragen und Arbeitsaufträge aus dem OCR-Text lokal erkennen, mit ihrer Textquelle anzeigen und getrennt von neu erzeugten Übungen speichern.
-- Die Cloud bewusst auswählbar halten: Für Fragen nur OCR-Text senden, für die bestehende Cloud-Fotoanalyse das Foto nur nach gesonderter Bestätigung.
-- Keine Anbindung anderer KI-Apps und keine Änderung der bestehenden Übungserstellung.
+- Die vier getrennten KI-Aktionen auf der Hefteintragskarte durch einen Button zur Übungsaufgabenerstellung ersetzen, der lokal oder Gemini anbietet. Lokale Übungserstellung nutzt das Nano-Modell, sofern verfügbar; falls es geladen werden muss, startet die Erstellung nach dem Download.
+- Im Dialog für erkannten Text einen erneuten Fotoauslese-Ablauf mit lokaler OCR oder Gemini anbieten. Gemini erhält das Foto nur nach ausdrücklicher Zustimmung.
+- Bei geändertem OCR-Text abhängige Analyseergebnisse wie Fragen, Quizfragen, Zusammenfassung und Stichwörter verwerfen; gespeicherte Übungsgruppen als Verlauf behalten.
+- Die separate Gemini-Fragenextraktion als Kartenaktion entfernen; lokale Erkennung vorhandener Aufgaben nach dem Fotoimport bleibt erhalten.
+- Die bestehende Gemini-Übungserstellung als Alternative beibehalten; keine Anbindung anderer KI-Apps.
 
 ## Capabilities
 
@@ -18,6 +19,7 @@ Schulbuddy benötigt heute einen Gemini-API-Schlüssel und eine Internetverbindu
 - `offline-note-ocr`: Fotos standardmäßig lokal lesen und nutzbare Hefteinträge offline speichern.
 - `source-question-extraction`: Vorhandene Fragen und Arbeitsaufträge lokal erkennen und ihren Status anzeigen.
 - `consented-cloud-fallback`: Cloud-Alternativen nur nach ausdrücklicher, datenspezifischer Zustimmung ausführen.
+- `local-exercise-generation`: Neue Übungsaufgaben mit lokaler KI erzeugen, wenn das Gerät das Modell unterstützt.
 
 ### Modified Capabilities
 
@@ -25,4 +27,4 @@ Keine; es gibt noch keine archivierten OpenSpec-Spezifikationen.
 
 ## Impact
 
-Betroffen sind der Android-Importfluss, die Hefteintragsansicht, das verschlüsselte Notizformat und die Gemini-Anbindung. Die bestehende Android-Mindestversion für OCR und die bestehenden Hefteinträge bleiben erhalten.
+Betroffen sind der Android-Import- und Reanalysefluss, die Hefteintragsansicht, die bestehende Nano-Variante, lokale und Gemini-Übungserstellung sowie Tests und Datenschutztexte. Die Android-Mindestversion für OCR und bestehende Hefteinträge bleiben erhalten.

@@ -19,3 +19,19 @@
 ## 4. Ende-zu-Ende-Prüfung
 
 - [ ] 4.1 Auf Android-Geräten mit und ohne Nano einen anonymisierten deutschen Hefteintrag importieren, extrahierte Ergebnisse nach Neustart öffnen und die getrennte Cloud-Übungserstellung prüfen. Unterschiede bei Druckschrift und Handschrift festhalten.
+
+## 5. Lokale Übungserstellung und Auswahl
+
+- [x] 5.1 Strukturierte lokale Übungserstellung in der Nano-Variante ergänzen, Ausgaben mit denselben Quizregeln validieren und als eigene Übungsgruppen speichern; Parser- und Übungstests sowie `assembleNanoRelease` müssen erfolgreich sein.
+- [x] 5.2 Die vier separaten KI-Aktionen auf der Hefteintragskarte durch einen nativen Auswahlbutton für lokale oder Gemini-Übungserstellung ersetzen; Modellstatus und Download müssen bei Erfolg automatisch in die lokale Erstellung übergehen, während die Basisvariante lokale Nichtverfügbarkeit meldet. Beide Varianten bauen und Auswahl-/Abbruchpfade prüfen.
+- [x] 5.3 Gemini-Übungserstellung über den zentralen Einstieg mit ausdrücklicher Datenzustimmung absichern und Datenschutz-/Hilfetexte anpassen; Request-Tests müssen lokale Übertragungsfreiheit und Gemini-Datenumfang abdecken.
+
+## 6. Erneutes Auslesen gespeicherter Fotos
+
+- [x] 6.1 Gemini-OCR für ein gespeichertes Foto ohne Nebenanalysen ergänzen und den Request prüfen; der Upload darf ausschließlich nach Bestätigung starten.
+- [x] 6.2 Im Dialog für erkannten Text „Text erneut analysieren“ mit lokaler oder Gemini-Auswahl ergänzen; bei unverändertem Text Analyseergebnisse bewahren, bei geändertem Text Fragen, Quizfragen, Zusammenfassung und Stichwörter löschen und Übungsgruppen behalten. Fehler-/Rollback- und Textänderungsfälle testen.
+- [x] 6.3 Datenschutz- und Nutzertexte für erneute lokale OCR und bestätigten Gemini-Foto-Upload aktualisieren; die dokumentierten Datenflüsse mit den Requests abgleichen.
+
+## 7. Geräteintegration
+
+- [ ] 7.1 Auf unterstütztem und nicht unterstütztem Gerät Modellverfügbarkeit, Download mit anschließendem automatischem Erstellen, lokale Übungsgruppen, Gemini-Zustimmung sowie lokales und bestätigtes erneutes Fotoauslesen mit unverändertem und geändertem Text prüfen.

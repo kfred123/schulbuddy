@@ -123,28 +123,49 @@ public class NoteTest {
     }
 
     @Test
-    public void photoAnalysisOnlyDiscardsQuestionsWhenTheirSourceChanges() {
+    public void photoRereadInvalidatesAnalysisOnlyAfterChangedTextIsSaved() throws Exception {
         String question = "Warum regnet es?";
         Note note = new Note("id", "Biologie", "7", 1L, "photo.enc",
-                question, "", "", new ArrayList<>(), new ArrayList<>(),
+                question, "Zusammenfassung", "Stichwort", new ArrayList<>(), new ArrayList<>(),
                 Note.QUESTION_STATUS_COMPLETE, "cloud", new ArrayList<>());
+        Note.Exercise previous = new Note.Exercise("Wunsch", "Bisherige Übung", 2L);
+        note.exercises.add(previous);
         note.questions.add(new Note.Question(question, question));
         note.quizQuestions.add(new QuizQuestion(
                 QuizQuestion.Type.FREE_TEXT, question, Collections.emptyList(), "Antwort",
                 "Diese Antwort steht im Lernstoff."));
 
-        note.updateRecognizedText(question);
+        assertFalse(note.replaceRecognizedTextAndSave(question, () -> {
+            throw new AssertionError("Unchanged text should not be saved");
+        }));
+        assertThrows(IllegalArgumentException.class,
+                () -> note.replaceRecognizedTextAndSave("  ", () -> { }));
+        assertThrows(IOException.class,
+                () -> note.replaceRecognizedTextAndSave("Wie entsteht Schnee?", () -> {
+                    throw new IOException("Speichern fehlgeschlagen");
+                }));
 
+        assertEquals(question, note.recognizedText);
+        assertEquals("Zusammenfassung", note.summary);
+        assertEquals("Stichwort", note.keywords);
         assertEquals(Note.QUESTION_STATUS_COMPLETE, note.questionExtractionStatus);
         assertEquals("cloud", note.questionExtractionSource);
         assertEquals(question, note.questions.get(0).sourceText);
+        assertEquals(1, note.quizQuestions.size());
 
-        note.updateRecognizedText("Wie entsteht Schnee?");
+        assertTrue(note.replaceRecognizedTextAndSave("Wie entsteht Schnee?", () -> {
+            Note saved = Note.fromJson(note.toJson());
+            assertEquals("Wie entsteht Schnee?", saved.recognizedText);
+            assertEquals(1, saved.exercises.size());
+        }));
 
         assertEquals("Wie entsteht Schnee?", note.recognizedText);
         assertEquals(Note.QUESTION_STATUS_NOT_RUN, note.questionExtractionStatus);
         assertEquals("", note.questionExtractionSource);
         assertEquals(0, note.questions.size());
         assertEquals(0, note.quizQuestions.size());
+        assertEquals("", note.summary);
+        assertEquals("", note.keywords);
+        assertEquals(Collections.singletonList(previous), note.exercises);
     }
 }

@@ -61,14 +61,15 @@ public class GeminiClientTest {
         assertTrue(prompt.contains("Lernstoff"));
         assertEquals("application/json", request.getJSONObject("generationConfig")
                 .getString("responseMimeType"));
-        assertEquals(3, GeminiClient.parseExerciseResponse(validAnalysis().toString()).size());
+        assertEquals(3, ExerciseGeneration.parse(validAnalysis().toString()).size());
+        assertEquals(3, ExerciseGeneration.parse("```json\n" + validAnalysis() + "\n```").size());
 
-        assertThrows(IOException.class, () -> GeminiClient.parseExerciseResponse("kein JSON"));
-        assertThrows(IOException.class, () -> GeminiClient.parseExerciseResponse("{}"));
+        assertThrows(IOException.class, () -> ExerciseGeneration.parse("kein JSON"));
+        assertThrows(IOException.class, () -> ExerciseGeneration.parse("{}"));
         JSONObject invalid = validAnalysis();
         invalid.getJSONArray("quizQuestions").getJSONObject(0).put("answer", "Fehlt");
         assertThrows(IOException.class,
-                () -> GeminiClient.parseExerciseResponse(invalid.toString()));
+                () -> ExerciseGeneration.parse(invalid.toString()));
     }
 
     @Test
