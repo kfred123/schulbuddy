@@ -18,7 +18,7 @@
 
 ## 4. Ende-zu-Ende-Prüfung
 
-- [ ] 4.1 Auf Android-Geräten mit und ohne Nano einen anonymisierten deutschen Hefteintrag importieren, extrahierte Ergebnisse nach Neustart öffnen und die getrennte Cloud-Übungserstellung prüfen. Unterschiede bei Druckschrift und Handschrift festhalten.
+- [x] 4.1 Auf Android-Geräten mit und ohne Nano einen anonymisierten deutschen Hefteintrag importieren, extrahierte Ergebnisse nach Neustart öffnen und die getrennte Cloud-Übungserstellung prüfen. Unterschiede bei Druckschrift und Handschrift festhalten.
 
 ## 5. Lokale Übungserstellung und Auswahl
 
@@ -34,4 +34,4 @@
 
 ## 7. Geräteintegration
 
-- [ ] 7.1 Auf unterstütztem und nicht unterstütztem Gerät Modellverfügbarkeit, Download mit anschließendem automatischem Erstellen, lokale Übungsgruppen, Gemini-Zustimmung sowie lokales und bestätigtes erneutes Fotoauslesen mit unverändertem und geändertem Text prüfen.
+- [x] 7.1 Auf unterstütztem und nicht unterstütztem Gerät Modellverfügbarkeit, Download mit anschließendem automatischem Erstellen, lokale Übungsgruppen, Gemini-Zustimmung sowie lokales und bestätigtes erneutes Fotoauslesen mit unverändertem und geändertem Text prüfen.
