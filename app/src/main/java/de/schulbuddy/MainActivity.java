@@ -213,6 +213,7 @@ public final class MainActivity extends Activity {
         menuButton.setGravity(Gravity.CENTER);
         menuButton.setContentDescription("Menü");
         menuButton.setClickable(true);
+        menuButton.setFocusable(true);
         menuButton.setOnClickListener(this::showOverflowMenu);
         header.addView(menuButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
         page.addView(header);
