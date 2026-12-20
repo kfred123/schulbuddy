@@ -10,6 +10,9 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Fotos auf dem Gerät offline mit ML Kit auslesen.
 - Vorhandene Fragen und Arbeitsaufträge auf unterstützten Geräten mit Gemini Nano lokal erkennen und durch Textstellen belegen lassen.
 - Extrahierte Fragen getrennt von neu generierten Übungsaufgaben speichern.
+- Fragen auf Wunsch mit Gemini in der Cloud erkennen; dabei wird der erkannte Text nur nach ausdrücklicher Zustimmung übertragen.
+- Fotos nur nach gesonderter Zustimmung für Texterkennung, Zusammenfassung, Stichwörter und passende Quizfragen an Gemini übertragen.
+- Unter **⋮ → Logs anzeigen** lassen sich die letzten zehn Diagnoseeinträge der Gemini-Fotoanalyse ansehen und kopieren, auch nach einem App-Neustart. Die App speichert Start- und Fehlereinträge lokal, ohne Fotos, Lerntexte oder API-Schlüssel. Der Fehlerdialog öffnet den zugehörigen Eintrag auch direkt.
 - Unter „Erkannten Text anzeigen“ ein gespeichertes Foto erneut lokal oder nach Zustimmung mit Gemini auslesen. Bei geändertem Text entfallen veraltete Analyseergebnisse; Übungsgruppen bleiben erhalten.
 - Hefteinträge, OCR-Text, extrahierte Fragen, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
 - Über „Übungsaufgaben erstellen“ zwischen lokaler Erstellung (falls verfügbar) und Gemini wählen, Aufgaben nach einer eigenen Freitextvorgabe erstellen, je Lauf auflisten und

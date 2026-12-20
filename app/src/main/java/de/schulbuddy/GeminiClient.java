@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -22,6 +23,9 @@ final class GeminiClient {
     private static final String ENDPOINT =
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
     private static final int MAX_RESPONSE_BYTES = 1_000_000;
+    private static final int CONNECT_TIMEOUT_MS = 20_000;
+    private static final int READ_TIMEOUT_MS = 60_000;
+    private static final int PHOTO_READ_TIMEOUT_MS = 120_000;
 
     static JSONObject analyze(byte[] image, String apiKey, String subject, String grade)
             throws IOException, JSONException {
@@ -41,7 +45,7 @@ final class GeminiClient {
                 + "Jedes Element enthält type (multiple_choice oder free_text), prompt, "
                 + "options, answer und explanation. Trenne Stichwörter mit Kommas.";
         JSONObject response = sendRequest(imageRequest(prompt,
-                Base64.encodeToString(image, Base64.NO_WRAP)), apiKey);
+                Base64.encodeToString(image, Base64.NO_WRAP)), apiKey, PHOTO_READ_TIMEOUT_MS);
         return parseAnalysisResponse(getFirstText(response));
     }
 
@@ -49,7 +53,8 @@ final class GeminiClient {
             throws IOException, JSONException {
         JSONObject request = photoTextRequest(
                 Base64.encodeToString(image, Base64.NO_WRAP), subject, grade);
-        return parsePhotoTextResponse(getFirstText(sendRequest(request, apiKey)));
+        return parsePhotoTextResponse(getFirstText(
+                sendRequest(request, apiKey, PHOTO_READ_TIMEOUT_MS)));
     }
 
     static JSONObject photoTextRequest(String encodedImage, String subject, String grade)
@@ -206,26 +211,38 @@ final class GeminiClient {
 
     private static JSONObject sendRequest(JSONObject body, String apiKey)
             throws IOException, JSONException {
+        return sendRequest(body, apiKey, READ_TIMEOUT_MS);
+    }
+
+    private static JSONObject sendRequest(JSONObject body, String apiKey, int readTimeoutMs)
+            throws IOException, JSONException {
         URL url = new URL(ENDPOINT);
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
         connection.setRequestMethod("POST");
-        connection.setConnectTimeout(20_000);
-        connection.setReadTimeout(60_000);
+        connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        connection.setReadTimeout(readTimeoutMs);
         connection.setInstanceFollowRedirects(false);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
         connection.setRequestProperty("x-goog-api-key", apiKey);
+        String phase = "Verbindung herstellen und Anfrage senden";
+        long startedAt = System.nanoTime();
         try {
             try (OutputStream output = connection.getOutputStream()) {
                 output.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
+            phase = "auf die Antwort von Gemini warten";
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
+                phase = "Fehlerantwort von Gemini lesen";
                 String errorText = readResponse(connection.getErrorStream());
                 String message = "Gemini-Anfrage fehlgeschlagen (HTTP " + status + ").";
                 try {
-                    message = new JSONObject(errorText).getJSONObject("error")
-                            .optString("message", message);
+                    String providerMessage = new JSONObject(errorText).getJSONObject("error")
+                            .optString("message", "");
+                    if (!providerMessage.isEmpty()) {
+                        message += " " + providerMessage;
+                    }
                 } catch (JSONException ignored) {
                     if (status == 0) {
                         message = "Gemini ist nicht erreichbar. Prüfe deine Internetverbindung.";
@@ -233,9 +250,28 @@ final class GeminiClient {
                 }
                 throw new IOException(message);
             }
+            phase = "die Antwort von Gemini lesen";
             return new JSONObject(readResponse(connection.getInputStream()));
+        } catch (SocketTimeoutException exception) {
+            long elapsedMs = (System.nanoTime() - startedAt) / 1_000_000;
+            throw timeoutFailure(phase, elapsedMs, connection.getReadTimeout(), exception);
         } finally {
             connection.disconnect();
+        }
+    }
+
+    static RequestTimeout timeoutFailure(String phase, long elapsedMs, int readTimeoutMs,
+                                        SocketTimeoutException cause) {
+        return new RequestTimeout(phase, elapsedMs, readTimeoutMs, cause);
+    }
+
+    static final class RequestTimeout extends IOException {
+        private RequestTimeout(String phase, long elapsedMs, int readTimeoutMs,
+                               SocketTimeoutException cause) {
+            super("Zeitüberschreitung beim Versuch, " + phase + " ("
+                    + elapsedMs + " ms vergangen; Verbindungs-Timeout "
+                    + CONNECT_TIMEOUT_MS / 1_000 + " s, Antwort-Timeout "
+                    + readTimeoutMs / 1_000 + " s).", cause);
         }
     }
 

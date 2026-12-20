@@ -3,6 +3,8 @@ package de.schulbuddy;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -15,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.AtomicFile;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -23,6 +26,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -52,6 +56,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    private static AppDiagnostics diagnostics;
     private static final int PICK_IMAGE = 21;
     private static final int BACKGROUND = Color.rgb(245, 247, 252);
     private static final int TEXT = Color.rgb(30, 40, 61);
@@ -72,6 +77,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (diagnostics == null) {
+            diagnostics = new AppDiagnostics(getSharedPreferences("photo_diagnostics", MODE_PRIVATE));
+        }
         Object retainedState = getLastNonConfigurationInstance();
         retainedQuizState = retainedState instanceof RetainedQuizState
                 ? (RetainedQuizState) retainedState : new RetainedQuizState();
@@ -195,8 +203,20 @@ public final class MainActivity extends Activity {
         int sidePadding = dp(22);
         page.setPadding(sidePadding, dp(24), sidePadding, dp(32));
 
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
         TextView eyebrow = text("DEIN LERNPLATZ", 11, BLUE, true);
-        page.addView(eyebrow);
+        header.addView(eyebrow, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView menuButton = text("⋮", 24, TEXT, true);
+        menuButton.setGravity(Gravity.CENTER);
+        menuButton.setContentDescription("Menü");
+        menuButton.setClickable(true);
+        menuButton.setFocusable(true);
+        menuButton.setOnClickListener(this::showOverflowMenu);
+        header.addView(menuButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        page.addView(header);
         TextView title = text("Schulbuddy", 30, TEXT, true);
         title.setPadding(0, dp(5), 0, dp(4));
         page.addView(title);
@@ -244,6 +264,47 @@ public final class MainActivity extends Activity {
             });
         }
         setContentView(scroll);
+    }
+
+    private void showOverflowMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add("Logs anzeigen");
+        menu.setOnMenuItemClickListener(item -> {
+            showAppLogs();
+            return true;
+        });
+        menu.show();
+    }
+
+    private void showAppLogs() {
+        if (canStartOperation()) {
+            showLogDialog(diagnostics.snapshot());
+        }
+    }
+
+    private void showLogDialog(String logs) {
+        TextView body = text(logs.isEmpty()
+                ? "Noch keine Diagnoseeinträge. Starte eine Fotoanalyse mit Gemini. "
+                        + "Die lokale Texterkennung erzeugt hier keinen Eintrag."
+                : logs, 11, TEXT, false);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        body.setPadding(dp(16), dp(12), dp(16), dp(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle("App-Logs")
+                .setView(scroll)
+                .setPositiveButton("Schließen", null);
+        if (!logs.isEmpty()) {
+            dialog.setNeutralButton("Kopieren", (window, which) -> {
+                ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                clipboard.setPrimaryClip(ClipData.newPlainText("Schulbuddy-Logs", logs));
+                toast("Logs kopiert.");
+            });
+        }
+        dialog.show();
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void showNoteDetailsDialog() {
@@ -367,6 +428,7 @@ public final class MainActivity extends Activity {
             return;
         }
         executor.execute(() -> {
+            diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (neues Foto)");
             try {
                 byte[] image = readAndResizeImage(uri);
                 JSONObject analysis = GeminiClient.analyze(image, apiKey, subject, grade);
@@ -383,10 +445,11 @@ public final class MainActivity extends Activity {
                     checkLocalQuestionModel(note);
                 });
             } catch (Exception exception) {
+                String entry = logPhotoFailure("Neue Fotoanalyse fehlgeschlagen", exception);
                 postToScreen(() -> {
                     hideProgress();
-                    showError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
-                            + "wurde nicht gespeichert. " + usefulMessage(exception));
+                    showPhotoError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
+                            + "wurde nicht gespeichert. " + usefulMessage(exception), entry);
                 });
             }
         });
@@ -430,6 +493,9 @@ public final class MainActivity extends Activity {
             return;
         }
         executor.execute(() -> {
+            if (apiKey != null) {
+                diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (gespeichertes Foto)");
+            }
             try {
                 byte[] image = readStoredImage(note.imageFile);
                 String recognizedText = apiKey == null ? LocalOcr.recognize(image)
@@ -443,11 +509,19 @@ public final class MainActivity extends Activity {
                             : "Der erkannte Text ist unverändert.");
                 });
             } catch (Exception exception) {
+                String entry = apiKey == null ? null
+                        : logPhotoFailure("Analyse eines gespeicherten Fotos fehlgeschlagen",
+                                exception);
                 postToScreen(() -> {
                     hideProgress();
-                    showError("Das Foto konnte nicht erneut ausgelesen werden. "
+                    String message = "Das Foto konnte nicht erneut ausgelesen werden. "
                             + "Der bisherige Text bleibt erhalten. "
-                            + usefulMessage(exception));
+                            + usefulMessage(exception);
+                    if (entry == null) {
+                        showError(message);
+                    } else {
+                        showPhotoError(message, entry);
+                    }
                 });
             }
         });
@@ -2048,6 +2122,21 @@ public final class MainActivity extends Activity {
             return "Bitte prüfe deine Verbindung und den Gemini-API-Schlüssel.";
         }
         return message.length() > 400 ? message.substring(0, 400) + "…" : message;
+    }
+
+    private static String logPhotoFailure(String operation, Throwable failure) {
+        String entry = diagnostics.recordFailure(operation, failure);
+        Log.e(AppDiagnostics.TAG, entry);
+        return entry;
+    }
+
+    private void showPhotoError(String message, String entry) {
+        new AlertDialog.Builder(this)
+                .setTitle("Schulbuddy")
+                .setMessage(message)
+                .setNeutralButton("Diagnose anzeigen", (dialog, which) -> showLogDialog(entry))
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     private TextView clickableText(String value, View.OnClickListener onClick) {

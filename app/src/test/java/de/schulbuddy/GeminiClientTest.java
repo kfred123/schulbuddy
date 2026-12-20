@@ -5,9 +5,11 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -47,6 +49,62 @@ public class GeminiClientTest {
 
         assertThrows(IOException.class,
                 () -> GeminiClient.parseAnalysisResponse(analysis.toString()));
+    }
+
+    @Test
+    public void timeoutFailureIdentifiesPhaseDurationAndTimeoutLimits() {
+        SocketTimeoutException cause = new SocketTimeoutException("timeout");
+
+        IOException failure = GeminiClient.timeoutFailure(
+                "auf die Antwort von Gemini warten", 120_012, 120_000, cause);
+
+        assertTrue(failure.getMessage().contains("auf die Antwort von Gemini warten"));
+        assertTrue(failure.getMessage().contains("120012 ms"));
+        assertTrue(failure.getMessage().contains("Verbindungs-Timeout 20 s"));
+        assertTrue(failure.getMessage().contains("Antwort-Timeout 120 s"));
+        assertEquals(cause, failure.getCause());
+    }
+
+    @Test
+    public void appDiagnosticsKeepTimeoutDetailsButOmitRawExceptionMessages() {
+        AppDiagnostics diagnostics = new AppDiagnostics();
+        SocketTimeoutException cause = new SocketTimeoutException("uncensored transport detail");
+        cause.setStackTrace(new StackTraceElement[]{
+                new StackTraceElement("example.Transport", "readHeaders", "Transport.java", 22)
+        });
+        diagnostics.recordFailure("Gemini-Fotoanalyse", GeminiClient.timeoutFailure(
+                "auf die Antwort von Gemini warten", 60_117, 60_000, cause));
+
+        String logs = diagnostics.snapshot();
+        assertTrue(logs.contains("Gemini-Fotoanalyse"));
+        assertTrue(logs.contains("auf die Antwort von Gemini warten (60117 ms"));
+        assertTrue(logs.contains("Antwort-Timeout 60 s"));
+        assertTrue(logs.contains("SocketTimeoutException"));
+        assertTrue(logs.contains("example.Transport.readHeaders(Transport.java:22)"));
+        assertFalse(logs.contains("uncensored transport detail"));
+    }
+
+    @Test
+    public void appDiagnosticsDiscardOldestEntryWhenFull() {
+        AppDiagnostics diagnostics = new AppDiagnostics();
+        diagnostics.recordFailure("Alter Fehler", new IOException());
+        for (int i = 0; i < 10; i++) {
+            diagnostics.recordFailure("Fotoanalyse " + i, new IOException());
+        }
+
+        String logs = diagnostics.snapshot();
+        assertFalse(logs.contains("Alter Fehler"));
+        assertTrue(logs.indexOf("Fotoanalyse 0") < logs.indexOf("Fotoanalyse 9"));
+        assertTrue(logs.contains("Fotoanalyse 0"));
+    }
+
+    @Test
+    public void appDiagnosticsShowAnalysisStartEvenWithoutFailure() {
+        AppDiagnostics diagnostics = new AppDiagnostics();
+        diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (gespeichertes Foto)");
+
+        assertTrue(diagnostics.snapshot()
+                .contains("Gemini-Fotoanalyse gestartet (gespeichertes Foto)"));
     }
 
     @Test
