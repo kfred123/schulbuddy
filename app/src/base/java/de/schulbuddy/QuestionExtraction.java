@@ -24,4 +24,10 @@ final class QuestionExtraction {
         executor.execute(() -> callback.onComplete(null,
                 new IllegalStateException("Diese App-Variante enthält keine lokale KI.")));
     }
+
+    static void generateExercises(String prompt, Executor executor,
+                                  ExerciseGeneration.Result callback) {
+        executor.execute(() -> callback.onComplete(null,
+                new IllegalStateException("Diese App-Variante enthält keine lokale KI.")));
+    }
 }
