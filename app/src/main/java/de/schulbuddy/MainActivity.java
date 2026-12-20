@@ -19,6 +19,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -64,6 +66,7 @@ public final class MainActivity extends Activity {
     private File notesFile;
     private LinearLayout noteList;
     private String pendingSubject;
+    private String openSubjectKey;
     private String pendingGrade;
     private AlertDialog progressDialog;
     private QuestionModelStatus localQuestionModelStatus;
@@ -150,7 +153,12 @@ public final class MainActivity extends Activity {
             screen = retainedQuizState.exerciseScreen;
         }
         if (screen == null) {
-            super.onBackPressed();
+            if (openSubjectKey != null) {
+                openSubjectKey = null;
+                renderNotes();
+            } else {
+                super.onBackPressed();
+            }
             return;
         }
         Note note = findNote(noteId);
@@ -208,7 +216,7 @@ public final class MainActivity extends Activity {
         actions.setPadding(0, dp(18), 0, dp(14));
         Button add = button("＋ Foto hinzufügen", BLUE, Color.WHITE);
         actions.addView(add, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        add.setOnClickListener(view -> showNoteDetailsDialog());
+        add.setOnClickListener(view -> showNoteDetailsDialog(currentSubjectName()));
         Button settings = button("Gemini", Color.WHITE, BLUE);
         LinearLayout.LayoutParams settingsParams =
                 new LinearLayout.LayoutParams(dp(96), dp(48));
@@ -246,15 +254,43 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
     }
 
-    private void showNoteDetailsDialog() {
+    private String currentSubjectName() {
+        if (openSubjectKey == null) {
+            return null;
+        }
+        for (SubjectGroups.Group group : SubjectGroups.group(notes)) {
+            if (group.key.equals(openSubjectKey)) {
+                return group.displayName;
+            }
+        }
+        return null;
+    }
+
+    private void showNoteDetailsDialog(String presetSubject) {
         if (!canStartOperation()) {
             return;
         }
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(22), dp(8), dp(22), 0);
-        EditText subject = editField("Unterrichtsfach, z. B. Biologie");
+        AutoCompleteTextView subject = new AutoCompleteTextView(this);
+        subject.setHint("Unterrichtsfach, z. B. Biologie");
+        subject.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        subject.setPadding(dp(10), dp(8), dp(10), dp(8));
         subject.setSingleLine(true);
+        subject.setThreshold(0);
+        subject.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_dropdown_item_1line,
+                SubjectGroups.subjectNames(notes)));
+        subject.setOnClickListener(view -> subject.showDropDown());
+        subject.setOnFocusChangeListener((view, focused) -> {
+            if (focused) {
+                subject.showDropDown();
+            }
+        });
+        if (presetSubject != null) {
+            subject.setText(presetSubject);
+        }
         EditText grade = editField("Klassenstufe, z. B. 7");
         grade.setSingleLine(true);
         form.addView(subject);
@@ -274,7 +310,7 @@ public final class MainActivity extends Activity {
                         toast("Bitte Fach und Klassenstufe eintragen.");
                         return;
                     }
-                    pendingSubject = subjectText;
+                    pendingSubject = SubjectGroups.canonicalSubject(notes, subjectText);
                     pendingGrade = gradeText;
                     dialog.dismiss();
                     openImagePicker();
@@ -1082,7 +1118,56 @@ public final class MainActivity extends Activity {
             noteList.addView(empty);
             return;
         }
-        for (Note note : new ArrayList<>(notes)) {
+        if (openSubjectKey != null) {
+            SubjectGroups.Group open = null;
+            for (SubjectGroups.Group group : SubjectGroups.group(notes)) {
+                if (group.key.equals(openSubjectKey)) {
+                    open = group;
+                }
+            }
+            if (open == null) {
+                openSubjectKey = null;
+            } else {
+                Button back = button("← Alle Fächer", Color.WHITE, BLUE);
+                back.setOnClickListener(view -> {
+                    openSubjectKey = null;
+                    renderNotes();
+                });
+                noteList.addView(back, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+                TextView heading = text(open.displayName, 22, TEXT, true);
+                heading.setPadding(0, dp(14), 0, dp(10));
+                noteList.addView(heading);
+                for (Note note : open.notes) {
+                    renderNoteCard(note);
+                }
+                return;
+            }
+        }
+        for (SubjectGroups.Group group : SubjectGroups.group(notes)) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(16), dp(16), dp(16), dp(16));
+            card.setBackground(rounded(Color.WHITE, dp(16)));
+            card.setOnClickListener(view -> {
+                openSubjectKey = group.key;
+                renderNotes();
+            });
+            card.addView(text(group.displayName, 18, TEXT, true));
+            int count = group.notes.size();
+            TextView countText = text(count == 1 ? "1 Hefteintrag" : count + " Hefteinträge",
+                    12, MUTED, false);
+            countText.setPadding(0, dp(4), 0, 0);
+            card.addView(countText);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.bottomMargin = dp(12);
+            noteList.addView(card, params);
+        }
+    }
+
+    private void renderNoteCard(Note note) {
+        {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setPadding(dp(16), dp(16), dp(16), dp(14));
