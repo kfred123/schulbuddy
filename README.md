@@ -12,8 +12,10 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Extrahierte Fragen getrennt von neu generierten Übungsaufgaben speichern.
 - Fragen auf Wunsch mit Gemini in der Cloud erkennen; dabei wird der erkannte Text nur nach ausdrücklicher Zustimmung übertragen.
 - Fotos nur nach gesonderter Zustimmung für Texterkennung, Zusammenfassung, Stichwörter und passende Quizfragen an Gemini übertragen.
+- Unter **⋮ → Logs anzeigen** lassen sich die letzten zehn Diagnoseeinträge der Gemini-Fotoanalyse ansehen und kopieren, auch nach einem App-Neustart. Die App speichert Start- und Fehlereinträge lokal, ohne Fotos, Lerntexte oder API-Schlüssel. Der Fehlerdialog öffnet den zugehörigen Eintrag auch direkt.
+- Unter „Erkannten Text anzeigen“ ein gespeichertes Foto erneut lokal oder nach Zustimmung mit Gemini auslesen. Bei geändertem Text entfallen veraltete Analyseergebnisse; Übungsgruppen bleiben erhalten.
 - Hefteinträge, OCR-Text, extrahierte Fragen, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
-- Übungsaufgaben nach einer eigenen Freitextvorgabe erstellen, je Lauf auflisten und
+- Über „Übungsaufgaben erstellen“ zwischen lokaler Erstellung (falls verfügbar) und Gemini wählen, Aufgaben nach einer eigenen Freitextvorgabe erstellen, je Lauf auflisten und
   Frage für Frage bearbeiten; ältere Textläufe bleiben lesbar.
 - API-Schlüssel sowie lokal gespeicherte Hefteinträge und Fotos mit Android Keystore und AES-256-GCM verschlüsseln.
 - Android-Cloud-Backups und Geräteübertragungen persönlicher Inhalte ausschließen.
@@ -108,17 +110,20 @@ kann Kosten für das Google-Konto des Nutzers verursachen. Weder ein gemeinsam g
 Schlüssel noch ein API-Schlüssel werden in den Quellcode oder die App eingebettet.
 
 Die Texterkennung eines Hefteintrags läuft standardmäßig offline auf dem Gerät. Auf
-kompatiblen Android-Geräten kann die Nano-Variante Fragen und Arbeitsaufträge ebenfalls
-lokal extrahieren. Falls Gemini Nano nicht verfügbar ist, bleiben Foto und OCR-Text lokal;
+kompatiblen Android-Geräten kann die Nano-Variante vorhandene Fragen und Arbeitsaufträge
+lokal extrahieren und neue Übungsaufgaben aus dem Lernstoff und dem Aufgabenwunsch
+erstellen. Falls Gemini Nano nicht verfügbar ist, bleiben Foto und OCR-Text lokal;
 die App wechselt nicht automatisch in die Cloud. Ein Nano-Modell kann nach ausdrücklicher
 Auswahl direkt von Google auf das Gerät geladen werden. Dieser Download überträgt keine
 Hefteinträge oder Fotos.
 
-Die Cloud-Fragenextraktion sendet nach ausdrücklicher Bestätigung ausschließlich den
-erkannten Text an Google Gemini. Die gesonderte Fotoanalyse überträgt nach Bestätigung
-das Foto sowie Fach und Klassenstufe zur Texterkennung, Zusammenfassung, Stichworterstellung
-und Quizgenerierung; die Übungserstellung überträgt nach Bestätigung den erkannten Hefteintrag
-und den Aufgabenwunsch. Vorher Namen und andere persönliche Daten aus Fotos entfernen und
+Beim erneuten lokalen Auslesen wird nur die gespeicherte Fotodatei auf dem Gerät verarbeitet.
+Erneutes Auslesen mit Gemini sendet erst nach ausdrücklicher Bestätigung das Foto, Fach
+und Klassenstufe zur reinen Texterkennung. Schlägt die lokale Texterkennung beim ersten
+Import fehl, kann Gemini nach gesonderter Bestätigung zusätzlich Zusammenfassung,
+Stichwörter und Quizfragen erstellen. Gemini-Übungserstellung überträgt erst nach
+Bestätigung den erkannten Text, Fach, Klassenstufe und Aufgabenwunsch, aber kein Foto.
+Vorher Namen und andere persönliche Daten aus Fotos entfernen und
 die Schulregeln, geltende Datenschutzpflichten sowie Googles aktuelle Bedingungen prüfen.
 Die App richtet weder ein Backend noch eine Google-Kontoanmeldung ein und prüft keine
 Schulrichtlinien.
@@ -132,5 +137,5 @@ Ergebnisse werden nicht dauerhaft gespeichert; beim Verlassen beginnt ein Lauf e
 Hefteinträge, Fotos und API-Schlüssel werden lokal verschlüsselt gespeichert; Android-
 Cloud-Backups und Geräteübertragungen für App-Daten sind deaktiviert. Die Verschlüsselung
 schützt nicht vor einem kompromittierten Gerät oder einem Angreifer, der die entsperrte
-App verwenden kann. Die lokale Fragenextraktion ist von der Verfügbarkeit und
+App verwenden kann. Die lokale Fragenextraktion und Übungserstellung hängen von der Verfügbarkeit und
 Bereitschaft des Gemini-Nano-Modells auf dem jeweiligen Gerät abhängig.

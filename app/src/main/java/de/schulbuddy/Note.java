@@ -66,14 +66,40 @@ final class Note {
         }
     }
 
-    void updateRecognizedText(String text) {
-        if (!recognizedText.equals(text)) {
-            recognizedText = text;
-            questions.clear();
-            quizQuestions.clear();
-            questionExtractionStatus = QUESTION_STATUS_NOT_RUN;
-            questionExtractionSource = "";
+    boolean replaceRecognizedTextAndSave(String text, SaveAction save) throws Exception {
+        if (text.trim().isEmpty()) {
+            throw new IllegalArgumentException("Auf dem Foto wurde kein Text erkannt.");
         }
+        if (recognizedText.equals(text)) {
+            return false;
+        }
+        String oldText = recognizedText;
+        String oldSummary = summary;
+        String oldKeywords = keywords;
+        String oldStatus = questionExtractionStatus;
+        String oldSource = questionExtractionSource;
+        List<Question> oldQuestions = new ArrayList<>(questions);
+        List<QuizQuestion> oldQuizQuestions = new ArrayList<>(quizQuestions);
+        recognizedText = text;
+        summary = "";
+        keywords = "";
+        questions.clear();
+        quizQuestions.clear();
+        questionExtractionStatus = QUESTION_STATUS_NOT_RUN;
+        questionExtractionSource = "";
+        try {
+            save.save();
+        } catch (Exception exception) {
+            recognizedText = oldText;
+            summary = oldSummary;
+            keywords = oldKeywords;
+            questionExtractionStatus = oldStatus;
+            questionExtractionSource = oldSource;
+            questions.addAll(oldQuestions);
+            quizQuestions.addAll(oldQuizQuestions);
+            throw exception;
+        }
+        return true;
     }
 
     JSONObject toJson() throws JSONException {
