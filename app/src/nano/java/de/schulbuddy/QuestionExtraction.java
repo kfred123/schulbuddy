@@ -55,6 +55,14 @@ final class QuestionExtraction {
         }, callback::onComplete);
     }
 
+    static void generateExercises(String prompt, Executor executor,
+                                  ExerciseGeneration.Result callback) {
+        run(executor, model -> {
+            String response = await(model.generateContent(prompt)).getCandidates().get(0).getText();
+            return ExerciseGeneration.parse(response);
+        }, callback::onComplete);
+    }
+
     private static <T> void run(Executor executor, ModelAction<T> action, Completion<T> complete) {
         executor.execute(() -> {
             T value;
