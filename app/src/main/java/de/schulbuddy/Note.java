@@ -4,12 +4,18 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class Note {
+    private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])\\s");
     static final String QUESTION_STATUS_NOT_RUN = "not_run";
     static final String QUESTION_STATUS_COMPLETE = "complete";
     static final String QUESTION_STATUS_UNAVAILABLE = "unavailable";
@@ -18,8 +24,10 @@ final class Note {
     final String id;
     final String subject;
     final String grade;
+    static final int MAX_CAPTION_LENGTH = 60;
+
     final long createdAt;
-    final String imageFile;
+    final List<String> imageFiles;
     String recognizedText;
     String summary;
     String keywords;
@@ -28,16 +36,32 @@ final class Note {
     String questionExtractionStatus;
     String questionExtractionSource;
     final List<QuizQuestion> quizQuestions;
+    String caption;
+    boolean captionEdited;
 
     Note(String id, String subject, String grade, long createdAt, String imageFile,
          String recognizedText, String summary, String keywords, List<Exercise> exercises,
          List<Question> questions, String questionExtractionStatus,
          String questionExtractionSource, List<QuizQuestion> quizQuestions) {
+        this(id, subject, grade, createdAt, Collections.singletonList(imageFile), recognizedText,
+                summary, keywords, exercises, questions, questionExtractionStatus,
+                questionExtractionSource, quizQuestions,
+                defaultCaption(subject, createdAt, summary), false);
+    }
+
+    Note(String id, String subject, String grade, long createdAt, List<String> imageFiles,
+         String recognizedText, String summary, String keywords, List<Exercise> exercises,
+         List<Question> questions, String questionExtractionStatus,
+         String questionExtractionSource, List<QuizQuestion> quizQuestions,
+         String caption, boolean captionEdited) {
+        if (imageFiles == null || imageFiles.isEmpty()) {
+            throw new IllegalArgumentException("Ein Hefteintrag benötigt mindestens ein Foto.");
+        }
         this.id = id;
         this.subject = subject;
         this.grade = grade;
         this.createdAt = createdAt;
-        this.imageFile = imageFile;
+        this.imageFiles = new ArrayList<>(imageFiles);
         this.recognizedText = recognizedText;
         this.summary = summary;
         this.keywords = keywords;
@@ -46,14 +70,114 @@ final class Note {
         this.questionExtractionStatus = questionExtractionStatus;
         this.questionExtractionSource = questionExtractionSource;
         this.quizQuestions = quizQuestions;
+        this.caption = caption;
+        this.captionEdited = captionEdited;
     }
 
     boolean hasCompletedQuestionExtraction() {
         return QUESTION_STATUS_COMPLETE.equals(questionExtractionStatus);
     }
 
+    static String shortenCaption(String text) {
+        if (text == null) {
+            return "";
+        }
+        String normalized = text.replaceAll("\\s+", " ").trim();
+        Matcher sentenceEnd = SENTENCE_END.matcher(normalized);
+        if (sentenceEnd.find()) {
+            normalized = normalized.substring(0, sentenceEnd.start()).trim();
+        }
+        while (normalized.endsWith(".") || normalized.endsWith(":")) {
+            normalized = normalized.substring(0, normalized.length() - 1).trim();
+        }
+        if (normalized.length() <= MAX_CAPTION_LENGTH) {
+            return normalized;
+        }
+        int cut = normalized.lastIndexOf(' ', MAX_CAPTION_LENGTH - 1);
+        if (cut <= 0) {
+            cut = MAX_CAPTION_LENGTH - 1;
+        }
+        return normalized.substring(0, cut).trim() + "…";
+    }
+
+    static String defaultCaption(String subject, long createdAt, String summary) {
+        String shortened = shortenCaption(summary);
+        if (!shortened.isEmpty()) {
+            return shortened;
+        }
+        return fallbackCaption(subject, createdAt);
+    }
+
+    static String fallbackCaption(String subject, long createdAt) {
+        return subject + " · " + DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.GERMANY)
+                .format(new Date(createdAt));
+    }
+
     interface SaveAction {
         void save() throws Exception;
+    }
+
+    void renameAndSave(String newCaption, SaveAction save) throws Exception {
+        String trimmed = newCaption == null ? "" : newCaption.trim();
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException("Die Bezeichnung darf nicht leer sein.");
+        }
+        String oldCaption = caption;
+        boolean oldEdited = captionEdited;
+        caption = trimmed;
+        captionEdited = true;
+        try {
+            save.save();
+        } catch (Exception exception) {
+            caption = oldCaption;
+            captionEdited = oldEdited;
+            throw exception;
+        }
+    }
+
+    boolean applySuggestedCaptionAndSave(String suggestion, SaveAction save) throws Exception {
+        if (captionEdited) {
+            return false;
+        }
+        String shortened = shortenCaption(suggestion);
+        if (shortened.isEmpty() || shortened.equals(caption)) {
+            return false;
+        }
+        String oldCaption = caption;
+        caption = shortened;
+        try {
+            save.save();
+        } catch (Exception exception) {
+            caption = oldCaption;
+            throw exception;
+        }
+        return true;
+    }
+
+    void appendPhotoAndSave(String imageFile, String text, SaveAction save) throws Exception {
+        if (text == null || text.trim().isEmpty()) {
+            throw new IllegalArgumentException("Auf dem Foto wurde kein Text erkannt.");
+        }
+        String oldText = recognizedText;
+        String oldStatus = questionExtractionStatus;
+        String oldSource = questionExtractionSource;
+        List<Question> oldQuestions = new ArrayList<>(questions);
+        imageFiles.add(imageFile);
+        recognizedText = recognizedText.trim().isEmpty() ? text.trim()
+                : recognizedText + "\n\n" + text.trim();
+        questions.clear();
+        questionExtractionStatus = QUESTION_STATUS_NOT_RUN;
+        questionExtractionSource = "";
+        try {
+            save.save();
+        } catch (Exception exception) {
+            imageFiles.remove(imageFiles.size() - 1);
+            recognizedText = oldText;
+            questionExtractionStatus = oldStatus;
+            questionExtractionSource = oldSource;
+            questions.addAll(oldQuestions);
+            throw exception;
+        }
     }
 
     void addExerciseAndSave(Exercise exercise, SaveAction save) throws Exception {
@@ -117,12 +241,17 @@ final class Note {
         for (QuizQuestion question : quizQuestions) {
             quizArray.put(question.toJson());
         }
+        JSONArray imageArray = new JSONArray();
+        for (String imageFile : imageFiles) {
+            imageArray.put(imageFile);
+        }
         return new JSONObject()
                 .put("id", id)
                 .put("subject", subject)
                 .put("grade", grade)
                 .put("createdAt", createdAt)
-                .put("imageFile", imageFile)
+                .put("imageFile", imageFiles.get(0))
+                .put("imageFiles", imageArray)
                 .put("recognizedText", recognizedText)
                 .put("summary", summary)
                 .put("keywords", keywords)
@@ -130,7 +259,9 @@ final class Note {
                 .put("questions", questionArray)
                 .put("questionExtractionStatus", questionExtractionStatus)
                 .put("questionExtractionSource", questionExtractionSource)
-                .put("quizQuestions", quizArray);
+                .put("quizQuestions", quizArray)
+                .put("caption", caption)
+                .put("captionEdited", captionEdited);
     }
 
     static Note fromJson(JSONObject json) throws JSONException {
@@ -171,20 +302,44 @@ final class Note {
         } else if (json.has("quizQuestions")) {
             throw new JSONException("Quizdaten sind ungültig.");
         }
+        List<String> imageFiles = new ArrayList<>();
+        JSONArray imageArray = json.optJSONArray("imageFiles");
+        if (imageArray != null) {
+            for (int i = 0; i < imageArray.length(); i++) {
+                imageFiles.add(imageArray.getString(i));
+            }
+        } else if (json.has("imageFiles")) {
+            throw new JSONException("Fotoliste ist ungültig.");
+        } else {
+            imageFiles.add(json.getString("imageFile"));
+        }
+        if (imageFiles.isEmpty()) {
+            throw new JSONException("Ein Hefteintrag benötigt mindestens ein Foto.");
+        }
+        String subject = json.getString("subject");
+        long createdAt = json.getLong("createdAt");
+        String summary = json.getString("summary");
+        String caption = json.optString("caption", "").trim();
+        boolean captionEdited = !caption.isEmpty() && json.optBoolean("captionEdited", false);
+        if (caption.isEmpty()) {
+            caption = defaultCaption(subject, createdAt, summary);
+        }
         return new Note(
                 json.getString("id"),
-                json.getString("subject"),
+                subject,
                 json.getString("grade"),
-                json.getLong("createdAt"),
-                json.getString("imageFile"),
+                createdAt,
+                imageFiles,
                 json.getString("recognizedText"),
-                json.getString("summary"),
+                summary,
                 json.getString("keywords"),
                 exercises,
                 questions,
                 questionStatus,
                 json.optString("questionExtractionSource", ""),
-                quizQuestions);
+                quizQuestions,
+                caption,
+                captionEdited);
     }
 
     static final class Question {

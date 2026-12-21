@@ -34,7 +34,7 @@ public final class GeminiClientRequestTest {
         assertTrue(prompt.contains(wish));
         assertFalse(prompt.contains(note.summary));
         assertFalse(prompt.contains(note.keywords));
-        assertFalse(prompt.contains(note.imageFile));
+        assertFalse(prompt.contains(note.imageFiles.get(0)));
         assertFalse(prompt.contains(note.id));
         assertFalse(parts.getJSONObject(0).has("inlineData"));
     }

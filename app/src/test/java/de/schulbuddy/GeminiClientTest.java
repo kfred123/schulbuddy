@@ -44,6 +44,18 @@ public class GeminiClientTest {
     }
 
     @Test
+    public void analysisCaptionPrefersCaptionAndFallsBackToSummary() throws Exception {
+        JSONObject withCaption = GeminiClient.parseAnalysisResponse(
+                validAnalysis().put("caption", "Brüche addieren").toString());
+        assertEquals("Brüche addieren", GeminiClient.analysisCaption(withCaption));
+
+        JSONObject withoutCaption = GeminiClient.parseAnalysisResponse(
+                validAnalysis().put("summary", "Der Wasserkreislauf. Mehr Text.").toString());
+        assertEquals("Der Wasserkreislauf", GeminiClient.analysisCaption(withoutCaption));
+        assertTrue(GeminiClient.analysisPrompt("Mathe", "5").contains("caption"));
+    }
+
+    @Test
     public void analysisRejectsEmptyRequiredText() throws Exception {
         JSONObject analysis = validAnalysis().put("recognizedText", " ");
 

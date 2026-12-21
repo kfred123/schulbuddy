@@ -15,6 +15,10 @@ final class QuestionExtractionCallbacks {
         void onComplete(List<Note.Question> questions, Exception error);
     }
 
+    interface Caption {
+        void onComplete(String caption, Exception error);
+    }
+
     private QuestionExtractionCallbacks() {
     }
 }

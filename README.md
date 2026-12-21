@@ -13,9 +13,11 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Fragen auf Wunsch mit Gemini in der Cloud erkennen; dabei wird der erkannte Text nur nach ausdrücklicher Zustimmung übertragen.
 - Fotos nur nach gesonderter Zustimmung für Texterkennung, Zusammenfassung, Stichwörter und passende Quizfragen an Gemini übertragen.
 - Unter **⋮ → Logs anzeigen** lassen sich die letzten zehn Diagnoseeinträge der Gemini-Fotoanalyse ansehen und kopieren, auch nach einem App-Neustart. Die App speichert Start- und Fehlereinträge lokal, ohne Fotos, Lerntexte oder API-Schlüssel. Der Fehlerdialog öffnet den zugehörigen Eintrag auch direkt.
-- Unter „Erkannten Text anzeigen“ ein gespeichertes Foto erneut lokal oder nach Zustimmung mit Gemini auslesen. Bei geändertem Text entfallen veraltete Analyseergebnisse; Übungsgruppen bleiben erhalten.
+- Unter „Erkannten Text anzeigen“ die gespeicherten Fotos erneut lokal oder nach Zustimmung mit Gemini auslesen. Bei geändertem Text entfallen veraltete Analyseergebnisse; Übungsgruppen bleiben erhalten. Der Dialog zeigt auch die extrahierten Fragen und Arbeitsaufträge mit ihren Quellen.
+- Jede Hefteintragskarte trägt eine Bezeichnung, die aus der Analyse vorbelegt wird (Gemini, sonst lokale KI, sonst Fach und Datum) und sich über den Stift neben dem Titel ändern lässt. Eine selbst vergebene Bezeichnung wird nicht mehr automatisch überschrieben.
+- Über das Plus-Symbol einer Karte weitere Fotos aus Galerie oder Kamera zum Hefteintrag hinzufügen. Das neue Foto wird lokal ausgelesen (Gemini nur nach Zustimmung), danach starten Fragenextraktion und Bezeichnungsvorschlag automatisch erneut. Das Papierkorb-Symbol löscht den Hefteintrag samt aller Fotos.
 - Hefteinträge, OCR-Text, extrahierte Fragen, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
-- Über „Übungsaufgaben erstellen“ zwischen lokaler Erstellung (falls verfügbar) und Gemini wählen, Aufgaben nach einer eigenen Freitextvorgabe erstellen, je Lauf auflisten und
+- Über „Übungsgruppen ansehen“ das Quiz aus der Analyse starten, unter „Übungsaufgaben erstellen“ zwischen lokaler Erstellung (falls verfügbar) und Gemini wählen, Aufgaben nach einer eigenen Freitextvorgabe erstellen, je Lauf auflisten und
   Frage für Frage bearbeiten; ältere Textläufe bleiben lesbar.
 - API-Schlüssel sowie lokal gespeicherte Hefteinträge und Fotos mit Android Keystore und AES-256-GCM verschlüsseln.
 - Android-Cloud-Backups und Geräteübertragungen persönlicher Inhalte ausschließen.
