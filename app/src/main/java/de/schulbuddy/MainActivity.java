@@ -1428,6 +1428,8 @@ public final class MainActivity extends Activity {
         }
         noteList.removeAllViews();
         if (notes.isEmpty()) {
+            openSubjectKey = null;
+            setExerciseBackEnabled(false);
             TextView empty = text(
                     "Noch keine Hefteinträge. Füge ein Foto hinzu und ordne es "
                             + "einem Fach und einer Klassenstufe zu.",
@@ -1447,6 +1449,7 @@ public final class MainActivity extends Activity {
             if (open == null) {
                 openSubjectKey = null;
             } else {
+                setExerciseBackEnabled(true);
                 Button back = button("← Alle Fächer", Color.WHITE, BLUE);
                 back.setOnClickListener(view -> {
                     openSubjectKey = null;
@@ -1463,6 +1466,7 @@ public final class MainActivity extends Activity {
                 return;
             }
         }
+        setExerciseBackEnabled(false);
         for (SubjectGroups.Group group : SubjectGroups.group(notes)) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);

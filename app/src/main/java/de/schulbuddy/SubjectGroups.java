@@ -10,7 +10,8 @@ import java.util.Map;
 final class SubjectGroups {
     static final class Group {
         final String key;
-        final String displayName;
+        String displayName;
+        long oldest = Long.MAX_VALUE;
         final List<Note> notes = new ArrayList<>();
 
         Group(String key, String displayName) {
@@ -25,7 +26,7 @@ final class SubjectGroups {
         return subject.trim().toLowerCase(Locale.GERMANY);
     }
 
-    // Der Anzeigename stammt vom ersten Eintrag der Liste; die Reihenfolge der Einträge bleibt erhalten.
+    // Der Anzeigename stammt vom ältesten Eintrag; die Reihenfolge der Einträge bleibt erhalten.
     static List<Group> group(List<Note> notes) {
         Map<String, Group> groups = new LinkedHashMap<>();
         for (Note note : notes) {
@@ -36,6 +37,10 @@ final class SubjectGroups {
                 groups.put(key, group);
             }
             group.notes.add(note);
+            if (note.createdAt < group.oldest) {
+                group.oldest = note.createdAt;
+                group.displayName = note.subject.trim();
+            }
         }
         List<Group> result = new ArrayList<>(groups.values());
         Collections.sort(result, (a, b) -> a.displayName.compareToIgnoreCase(b.displayName));

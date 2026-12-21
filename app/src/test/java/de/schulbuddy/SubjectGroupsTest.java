@@ -12,7 +12,11 @@ import static org.junit.Assert.assertTrue;
 
 public class SubjectGroupsTest {
     private static Note note(String id, String subject) {
-        return new Note(id, subject, "5", 1L, "i.enc", "", "", "", new ArrayList<>(),
+        return note(id, subject, 1L);
+    }
+
+    private static Note note(String id, String subject, long createdAt) {
+        return new Note(id, subject, "5", createdAt, "i.enc", "", "", "", new ArrayList<>(),
                 new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "", new ArrayList<>());
     }
 
@@ -32,6 +36,15 @@ public class SubjectGroupsTest {
         List<Note> notes = Collections.singletonList(note("1", "Geographie"));
         assertEquals("Geographie", SubjectGroups.canonicalSubject(notes, "geographie "));
         assertEquals("Chemie", SubjectGroups.canonicalSubject(notes, " Chemie "));
+    }
+
+    @Test
+    public void displayNameComesFromOldestEntryRegardlessOfListOrder() {
+        List<Note> notes = Arrays.asList(note("new", "geographie", 20L),
+                note("old", "Geographie", 10L));
+        assertEquals("Geographie", SubjectGroups.group(notes).get(0).displayName);
+        assertEquals("Geographie", SubjectGroups.canonicalSubject(notes, "GEOGRAPHIE"));
+        assertEquals("new", SubjectGroups.group(notes).get(0).notes.get(0).id);
     }
 
     @Test
