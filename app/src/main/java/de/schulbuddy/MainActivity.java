@@ -27,6 +27,8 @@ import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
@@ -53,6 +55,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -68,6 +71,7 @@ public final class MainActivity extends Activity {
     private static final String STATE_PENDING_GRADE = "pendingGrade";
     private static final String STATE_PENDING_CAMERA_FILE = "pendingCameraFile";
     private static final String STATE_CAMERA_RESULT_PENDING = "cameraResultPending";
+    private static final String STATE_PENDING_APPEND_NOTE = "pendingAppendNote";
     private static final int BACKGROUND = Color.rgb(245, 247, 252);
     private static final int TEXT = Color.rgb(30, 40, 61);
     private static final int MUTED = Color.rgb(91, 103, 125);
@@ -81,6 +85,7 @@ public final class MainActivity extends Activity {
     private String pendingSubject;
     private String openSubjectKey;
     private String pendingGrade;
+    private String pendingAppendNoteId;
     private Uri pendingCameraPhotoUri;
     private File pendingCameraPhotoFile;
     private boolean cameraResultPending;
@@ -126,6 +131,7 @@ public final class MainActivity extends Activity {
         }
         pendingSubject = savedInstanceState.getString(STATE_PENDING_SUBJECT);
         pendingGrade = savedInstanceState.getString(STATE_PENDING_GRADE);
+        pendingAppendNoteId = savedInstanceState.getString(STATE_PENDING_APPEND_NOTE);
         if (!savedInstanceState.getBoolean(STATE_CAMERA_RESULT_PENDING)) {
             return;
         }
@@ -182,6 +188,7 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(outState);
         outState.putString(STATE_PENDING_SUBJECT, pendingSubject);
         outState.putString(STATE_PENDING_GRADE, pendingGrade);
+        outState.putString(STATE_PENDING_APPEND_NOTE, pendingAppendNoteId);
         outState.putBoolean(STATE_CAMERA_RESULT_PENDING, cameraResultPending);
         if (cameraResultPending && pendingCameraPhotoFile != null) {
             outState.putString(STATE_PENDING_CAMERA_FILE,
@@ -198,25 +205,47 @@ public final class MainActivity extends Activity {
             File imageFile = pendingCameraPhotoFile;
             String subject = pendingSubject;
             String grade = pendingGrade;
+            String appendNoteId = pendingAppendNoteId;
+            pendingAppendNoteId = null;
+            Note appendTarget = appendNoteId == null ? null : findNote(appendNoteId);
             if (resultCode != RESULT_OK) {
                 clearPendingCameraPhoto();
-                if (subject != null && grade != null) {
+                if (appendNoteId == null && subject != null && grade != null) {
                     showPhotoSourceDialog();
                 }
                 return;
             }
-            if (uri == null || subject == null || grade == null
+            boolean hasTarget = appendNoteId == null
+                    ? subject != null && grade != null : appendTarget != null;
+            if (uri == null || !hasTarget
                     || !CameraPhotoFile.hasUsableOutput(true, imageFile)) {
                 clearPendingCameraPhoto();
                 showError("Die Kamera hat kein verwendbares Foto zurückgegeben.");
                 return;
             }
-            startLocalOcr(uri, subject, grade);
+            if (appendTarget != null) {
+                startAppendOcr(uri, appendTarget);
+            } else {
+                startLocalOcr(uri, subject, grade);
+            }
             return;
         }
-        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK
-                && data != null && data.getData() != null) {
+        if (requestCode == PICK_IMAGE) {
+            String appendNoteId = pendingAppendNoteId;
+            pendingAppendNoteId = null;
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                return;
+            }
             Uri uri = data.getData();
+            if (appendNoteId != null) {
+                Note appendTarget = findNote(appendNoteId);
+                if (appendTarget == null) {
+                    showError("Der Hefteintrag für das Foto ist nicht mehr vorhanden.");
+                    return;
+                }
+                startAppendOcr(uri, appendTarget);
+                return;
+            }
             String subject = pendingSubject;
             String grade = pendingGrade;
             if (subject == null || grade == null) {
@@ -260,9 +289,15 @@ public final class MainActivity extends Activity {
     private void handleExerciseBack() {
         String noteId;
         ExerciseScreen screen;
+        boolean quizReturnsToList;
         synchronized (retainedQuizState) {
             noteId = retainedQuizState.noteId;
             screen = retainedQuizState.exerciseScreen;
+            quizReturnsToList = retainedQuizState.quizReturnsToList;
+        }
+        if (screen == null && quizReturnsToList) {
+            finishQuiz();
+            return;
         }
         if (screen == null) {
             if (openSubjectKey != null) {
@@ -477,6 +512,7 @@ public final class MainActivity extends Activity {
                     }
                     pendingSubject = SubjectGroups.canonicalSubject(notes, subjectText);
                     pendingGrade = gradeText;
+                    pendingAppendNoteId = null;
                     dialog.dismiss();
                     showPhotoSourceDialog();
                 }));
@@ -661,7 +697,7 @@ public final class MainActivity extends Activity {
                 String keywords = requiredAnalysisText(analysis, "keywords");
                 List<QuizQuestion> quizQuestions = GeminiClient.parseQuizQuestions(analysis);
                 Note note = createNote(image, subject, grade, recognizedText, summary,
-                        keywords, quizQuestions);
+                        keywords, quizQuestions, GeminiClient.analysisCaption(analysis));
                 postToScreen(() -> {
                     hideProgress();
                     clearPendingCameraPhoto(uri);
@@ -685,14 +721,18 @@ public final class MainActivity extends Activity {
         if (!canStartOperation() || !getApiKeyOrPrompt()) {
             return;
         }
+        int photoCount = note.imageFiles.size();
         new AlertDialog.Builder(this)
-                .setTitle("Gespeichertes Foto an Gemini senden?")
-                .setMessage("Das Foto sowie Fach und Klassenstufe werden an Google Gemini "
+                .setTitle(photoCount == 1 ? "Gespeichertes Foto an Gemini senden?"
+                        : photoCount + " gespeicherte Fotos an Gemini senden?")
+                .setMessage((photoCount == 1 ? "Das Foto sowie "
+                        : "Alle " + photoCount + " Fotos dieses Hefteintrags sowie ")
+                        + "Fach und Klassenstufe werden an Google Gemini "
                         + "gesendet, um den Text erneut zu erkennen. Bei geändertem Text "
                         + "werden bisherige Analyseergebnisse entfernt. Übungsgruppen bleiben "
                         + "erhalten.")
                 .setNegativeButton("Abbrechen", null)
-                .setPositiveButton("Foto senden",
+                .setPositiveButton(photoCount == 1 ? "Foto senden" : "Fotos senden",
                         (dialog, which) -> startCloudPhotoText(note))
                 .show();
     }
@@ -723,9 +763,23 @@ public final class MainActivity extends Activity {
                 diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (gespeichertes Foto)");
             }
             try {
-                byte[] image = readStoredImage(note.imageFile);
-                String recognizedText = apiKey == null ? LocalOcr.recognize(image)
-                        : GeminiClient.recognizePhotoText(image, apiKey, note.subject, note.grade);
+                StringBuilder text = new StringBuilder();
+                int pageCount = note.imageFiles.size();
+                for (int page = 0; page < pageCount; page++) {
+                    byte[] image = readStoredImage(note.imageFiles.get(page));
+                    String pageText = apiKey == null ? LocalOcr.recognize(image)
+                            : GeminiClient.recognizePhotoText(image, apiKey, note.subject,
+                                    note.grade);
+                    if (pageText == null || pageText.trim().isEmpty()) {
+                        throw new IllegalStateException("Auf Foto " + (page + 1) + " von "
+                                + pageCount + " wurde kein Text erkannt.");
+                    }
+                    if (text.length() > 0) {
+                        text.append("\n\n");
+                    }
+                    text.append(pageText.trim());
+                }
+                String recognizedText = text.toString();
                 boolean changed = note.replaceRecognizedTextAndSave(recognizedText, this::saveNotes);
                 postToScreen(() -> {
                     hideProgress();
@@ -757,20 +811,27 @@ public final class MainActivity extends Activity {
                             String recognizedText, String summary, String keywords)
             throws Exception {
         return createNote(image, subject, grade, recognizedText, summary, keywords,
-                new ArrayList<>());
+                new ArrayList<>(), "");
     }
 
     private Note createNote(byte[] image, String subject, String grade,
                             String recognizedText, String summary, String keywords,
-                            List<QuizQuestion> quizQuestions) throws Exception {
+                            List<QuizQuestion> quizQuestions, String suggestedCaption)
+            throws Exception {
         String id = UUID.randomUUID().toString();
         String imageFile = id + ".enc";
         File imageDirectory = new File(getFilesDir(), "notes");
         File encryptedImage = new File(imageDirectory, imageFile);
         writeEncrypted(encryptedImage, image);
-        Note note = new Note(id, subject, grade, System.currentTimeMillis(), imageFile,
-                recognizedText, summary, keywords, new ArrayList<>(), new ArrayList<>(),
-                Note.QUESTION_STATUS_NOT_RUN, "", quizQuestions);
+        long createdAt = System.currentTimeMillis();
+        String caption = Note.shortenCaption(suggestedCaption);
+        if (caption.isEmpty()) {
+            caption = Note.defaultCaption(subject, createdAt, summary);
+        }
+        Note note = new Note(id, subject, grade, createdAt,
+                Collections.singletonList(imageFile), recognizedText, summary, keywords,
+                new ArrayList<>(), new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "",
+                quizQuestions, caption, false);
         notes.add(0, note);
         try {
             saveNotes();
@@ -1076,6 +1137,9 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Zustimmen und starten", (dialog, which) -> {
                     session.grantFreeTextConsent();
                     synchronized (retainedQuizState) {
+                        retainedQuizState.exerciseScreen = null;
+                        retainedQuizState.exerciseIndex = -1;
+                        retainedQuizState.quizReturnsToList = true;
                         retainedQuizState.noteId = note.id;
                         retainedQuizState.session = session;
                         retainedQuizState.screen = QuizScreen.QUESTION;
@@ -1095,6 +1159,7 @@ public final class MainActivity extends Activity {
         String draftResponse;
         QuizSession.AnswerResult feedback;
         String error;
+        boolean returnsToList;
         synchronized (retainedQuizState) {
             if (retainedQuizState.exerciseScreen != null) {
                 restoreExerciseScreen();
@@ -1106,6 +1171,7 @@ public final class MainActivity extends Activity {
             draftResponse = retainedQuizState.draftResponse;
             feedback = retainedQuizState.feedback;
             error = retainedQuizState.error;
+            returnsToList = retainedQuizState.quizReturnsToList;
         }
         if (noteId == null || session == null || screen == null) {
             return;
@@ -1121,6 +1187,9 @@ public final class MainActivity extends Activity {
             clearRetainedQuiz();
             return;
         }
+        if (returnsToList) {
+            renderExerciseList(note);
+        }
         if (screen == QuizScreen.GRADING) {
             showProgress("Antwort wird bewertet …");
             return;
@@ -1129,13 +1198,13 @@ public final class MainActivity extends Activity {
         try {
             apiKey = secureStorage.getApiKey();
         } catch (Exception exception) {
-            clearRetainedQuiz();
+            finishQuiz();
             showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
                     + usefulMessage(exception));
             return;
         }
         if (apiKey == null || apiKey.isEmpty()) {
-            clearRetainedQuiz();
+            finishQuiz();
             showError("Der Gemini-Schlüssel fehlt. Bitte richte ihn erneut ein.");
             return;
         }
@@ -1228,13 +1297,13 @@ public final class MainActivity extends Activity {
                         + " von " + session.questionCount())
                 .setView(scroll)
                 .setNegativeButton("Quiz beenden",
-                        (ignored, which) -> clearRetainedQuiz())
+                        (ignored, which) -> finishQuiz())
                 .setPositiveButton(question.type == QuizQuestion.Type.MULTIPLE_CHOICE
                         ? "Antwort prüfen" : "Antwort bewerten", null)
                 .create();
         dialog.setOnCancelListener(ignored -> {
             if (!isChangingConfigurations()) {
-                clearRetainedQuiz();
+                finishQuiz();
             }
         });
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -1306,13 +1375,13 @@ public final class MainActivity extends Activity {
                 .setTitle("Antwort konnte nicht bewertet werden")
                 .setMessage(error)
                 .setNegativeButton("Quiz beenden",
-                        (ignored, which) -> clearRetainedQuiz())
+                        (ignored, which) -> finishQuiz())
                 .setPositiveButton("Erneut versuchen", (ignored, which) ->
                         gradeFreeTextAnswer(note, session, apiKey, response))
                 .create();
         dialog.setOnCancelListener(ignored -> {
             if (!isChangingConfigurations()) {
-                clearRetainedQuiz();
+                finishQuiz();
             }
         });
         dialog.show();
@@ -1354,7 +1423,6 @@ public final class MainActivity extends Activity {
                     }
                     session.advance();
                     if (session.isComplete()) {
-                        clearRetainedQuiz();
                         showQuizSummary(session);
                     } else {
                         showQuizQuestion(note, session, apiKey, "");
@@ -1363,14 +1431,14 @@ public final class MainActivity extends Activity {
                 .create();
         dialog.setOnCancelListener(ignored -> {
             if (!isChangingConfigurations()) {
-                clearRetainedQuiz();
+                finishQuiz();
             }
         });
         dialog.show();
     }
 
     private void showQuizSummary(QuizSession session) {
-        clearRetainedQuiz();
+        finishQuiz();
         StringBuilder summary = new StringBuilder()
                 .append("Richtig: ")
                 .append(session.correctCount())
@@ -1392,6 +1460,20 @@ public final class MainActivity extends Activity {
                     .append("\n\n");
         }
         showContentDialog("Quiz abgeschlossen", summary.toString().trim());
+    }
+
+    private void finishQuiz() {
+        String noteId;
+        boolean returnsToList;
+        synchronized (retainedQuizState) {
+            noteId = retainedQuizState.noteId;
+            returnsToList = retainedQuizState.quizReturnsToList;
+            retainedQuizState.clearQuiz();
+        }
+        Note note = returnsToList ? findNote(noteId) : null;
+        if (note != null) {
+            showExerciseList(note);
+        }
     }
 
     private void clearRetainedQuiz() {
@@ -1490,102 +1572,119 @@ public final class MainActivity extends Activity {
     }
 
     private void renderNoteCard(Note note) {
-        {
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(16), dp(16), dp(16), dp(14));
-            card.setBackground(rounded(Color.WHITE, dp(16)));
-            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cardParams.bottomMargin = dp(12);
-            noteList.addView(card, cardParams);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(16), dp(16), dp(14));
+        card.setBackground(rounded(Color.WHITE, dp(16)));
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardParams.bottomMargin = dp(12);
+        noteList.addView(card, cardParams);
 
-            LinearLayout heading = new LinearLayout(this);
-            heading.setOrientation(LinearLayout.HORIZONTAL);
-            heading.setGravity(Gravity.CENTER_VERTICAL);
-            TextView title = text(note.subject, 18, TEXT, true);
-            heading.addView(title, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            Button delete = button("Löschen", Color.rgb(249, 239, 238),
-                    Color.rgb(161, 52, 51));
-            heading.addView(delete, new LinearLayout.LayoutParams(dp(88), dp(40)));
-            delete.setOnClickListener(view -> confirmDelete(note));
-            card.addView(heading);
-            TextView metadata = text("Klasse " + note.grade + " · "
-                    + DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.GERMANY)
-                    .format(new Date(note.createdAt)), 12, MUTED, false);
-            metadata.setPadding(0, dp(4), 0, dp(10));
-            card.addView(metadata);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.HORIZONTAL);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleArea = new LinearLayout(this);
+        // Wrap-content row lets the pen sit right after short captions while long captions wrap.
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = text(note.caption, 18, TEXT, true);
+        titleRow.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        ImageButton edit = iconButton(R.drawable.ic_edit, "Bezeichnung bearbeiten", MUTED,
+                Color.TRANSPARENT);
+        titleRow.addView(edit, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        edit.setOnClickListener(view -> showCaptionDialog(note));
+        titleArea.addView(titleRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        heading.addView(titleArea, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        ImageButton add = iconButton(R.drawable.ic_add, "Foto hinzufügen", BLUE,
+                Color.rgb(234, 239, 250));
+        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(dp(40), dp(40));
+        addParams.setMarginStart(dp(8));
+        heading.addView(add, addParams);
+        add.setOnClickListener(view -> requestAppendPhoto(note));
+        ImageButton delete = iconButton(R.drawable.ic_delete, "Hefteintrag löschen",
+                Color.rgb(161, 52, 51), Color.rgb(249, 239, 238));
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(dp(40), dp(40));
+        deleteParams.setMarginStart(dp(8));
+        heading.addView(delete, deleteParams);
+        delete.setOnClickListener(view -> confirmDelete(note));
+        card.addView(heading);
 
-            try {
-                ImageView photo = new ImageView(this);
-                photo.setImageBitmap(readStoredThumbnail(note.imageFile));
-                photo.setContentDescription("Verschlüsselt gespeichertes Hefteintragsfoto");
-                photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                photo.setBackground(rounded(BACKGROUND, dp(10)));
-                card.addView(photo, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
-            } catch (Exception exception) {
-                TextView missing = text("Foto konnte nicht entschlüsselt werden. "
-                        + usefulMessage(exception), 12, MUTED, false);
-                card.addView(missing);
-            }
+        TextView metadata = text(note.subject + " · Klasse " + note.grade + " · "
+                + DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.GERMANY)
+                .format(new Date(note.createdAt)), 12, MUTED, false);
+        metadata.setPadding(0, dp(4), 0, dp(10));
+        card.addView(metadata);
 
-            if (!note.summary.isEmpty()) {
-                TextView summary = text(note.summary, 14, TEXT, false);
-                summary.setPadding(0, dp(10), 0, dp(4));
-                card.addView(summary);
+        if (note.imageFiles.size() == 1) {
+            card.addView(notePhoto(note.imageFiles.get(0), 1, 1), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
+        } else {
+            HorizontalScrollView strip = new HorizontalScrollView(this);
+            strip.setHorizontalScrollBarEnabled(false);
+            LinearLayout photos = new LinearLayout(this);
+            photos.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < note.imageFiles.size(); i++) {
+                LinearLayout.LayoutParams photoParams =
+                        new LinearLayout.LayoutParams(dp(200), dp(150));
+                if (i > 0) {
+                    photoParams.setMarginStart(dp(8));
+                }
+                photos.addView(notePhoto(note.imageFiles.get(i), i + 1, note.imageFiles.size()),
+                        photoParams);
             }
-            if (!note.keywords.isEmpty()) {
-                TextView keywords = text(note.keywords, 12, BLUE, true);
-                keywords.setPadding(0, dp(4), 0, dp(8));
-                card.addView(keywords);
-            }
-            TextView showText = clickableText("Erkannten Text anzeigen",
-                    view -> showRecognizedText(note));
-            card.addView(showText);
+            strip.addView(photos);
+            card.addView(strip, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
+        }
 
-            if (!note.quizQuestions.isEmpty()) {
-                Button quiz = button("Quiz starten · " + note.quizQuestions.size() + " Fragen",
-                        BLUE, Color.WHITE);
-                LinearLayout.LayoutParams quizParams = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-                quizParams.topMargin = dp(10);
-                card.addView(quiz, quizParams);
-                quiz.setOnClickListener(view -> startQuiz(note));
-            }
+        if (!note.summary.isEmpty()) {
+            TextView summary = text(note.summary, 14, TEXT, false);
+            summary.setPadding(0, dp(10), 0, dp(4));
+            card.addView(summary);
+        }
+        if (!note.keywords.isEmpty()) {
+            TextView keywords = text(note.keywords, 12, BLUE, true);
+            keywords.setPadding(0, dp(4), 0, dp(8));
+            card.addView(keywords);
+        }
+        TextView showText = clickableText("Erkannten Text anzeigen",
+                view -> showRecognizedText(note));
+        showText.setPadding(0, dp(8), 0, 0);
+        card.addView(showText);
 
-            TextView questionHeading = text("FRAGEN UND ARBEITSAUFTRÄGE", 12, MUTED, true);
-            questionHeading.setPadding(0, dp(16), 0, dp(4));
-            card.addView(questionHeading);
-            TextView questionStatus = text(questionStatusText(note), 13, MUTED, false);
-            questionStatus.setPadding(0, 0, 0, dp(6));
-            card.addView(questionStatus);
-            String modelReadiness = localQuestionModelReadiness();
-            if (modelReadiness != null) {
-                card.addView(text(modelReadiness, 13, MUTED, false));
-            }
-            for (Note.Question question : note.questions) {
-                TextView questionText = text(question.text, 14, TEXT, true);
-                questionText.setPadding(0, dp(6), 0, dp(2));
-                card.addView(questionText);
-                TextView sourceText = text("Quelle: " + question.sourceText, 12, MUTED, false);
-                sourceText.setPadding(dp(8), 0, 0, dp(6));
-                card.addView(sourceText);
-            }
-            Button exercise = button(
-                    note.exercises.isEmpty() ? "Übungsaufgaben erstellen"
-                            : "Weitere Übungsaufgaben erstellen",
-                    BLUE, Color.WHITE);
-            LinearLayout.LayoutParams exerciseParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-            exerciseParams.topMargin = dp(10);
-            card.addView(exercise, exerciseParams);
-            exercise.setOnClickListener(view -> generateExercises(note));
-            TextView results = clickableText("Übungsgruppen ansehen · " + note.exercises.size(),
-                    view -> showExerciseList(note));
-            results.setPadding(0, dp(10), 0, 0);
-            card.addView(results);
+        int groupCount = note.exercises.size() + (note.quizQuestions.isEmpty() ? 0 : 1);
+        Button groups = button("Übungsgruppen ansehen · " + groupCount, BLUE, Color.WHITE);
+        groups.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        groups.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams groupsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        groupsParams.topMargin = dp(14);
+        card.addView(groups, groupsParams);
+        groups.setOnClickListener(view -> showExerciseList(note));
+    }
+
+    private View notePhoto(String imageFile, int position, int count) {
+        try {
+            ImageView photo = new ImageView(this);
+            photo.setImageBitmap(readStoredThumbnail(imageFile));
+            photo.setContentDescription(count == 1
+                    ? "Verschlüsselt gespeichertes Hefteintragsfoto"
+                    : "Hefteintragsfoto " + position + " von " + count);
+            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            photo.setBackground(rounded(BACKGROUND, dp(10)));
+            photo.setClipToOutline(true);
+            return photo;
+        } catch (Exception exception) {
+            TextView missing = text("Foto konnte nicht entschlüsselt werden. "
+                    + usefulMessage(exception), 12, MUTED, false);
+            missing.setPadding(dp(10), dp(10), dp(10), dp(10));
+            missing.setBackground(rounded(BACKGROUND, dp(10)));
+            return missing;
         }
     }
 
@@ -1632,13 +1731,26 @@ public final class MainActivity extends Activity {
             retainedQuizState.noteId = note.id;
             retainedQuizState.exerciseScreen = ExerciseScreen.LIST;
         }
+        renderExerciseList(note);
+    }
+
+    private void renderExerciseList(Note note) {
         LinearLayout page = exercisePage("Übungsgruppen · " + note.subject, () -> {
             clearRetainedQuiz();
             buildScreen();
             renderNotes();
         });
-        if (note.exercises.isEmpty()) {
+        if (note.exercises.isEmpty() && note.quizQuestions.isEmpty()) {
             page.addView(text("Noch keine Übungsgruppen vorhanden.", 16, MUTED, false));
+        }
+        if (!note.quizQuestions.isEmpty()) {
+            Button quiz = button("Quiz aus der Analyse · " + note.quizQuestions.size()
+                    + " Fragen", Color.WHITE, BLUE);
+            LinearLayout.LayoutParams quizParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            quizParams.bottomMargin = dp(10);
+            page.addView(quiz, quizParams);
+            quiz.setOnClickListener(view -> startQuiz(note));
         }
         for (int i = note.exercises.size() - 1; i >= 0; i--) {
             final int index = i;
@@ -1960,6 +2072,12 @@ public final class MainActivity extends Activity {
     }
 
     private void checkLocalQuestionModel(Note note) {
+        checkLocalQuestionModel(note, false);
+    }
+
+    // regenerateCaption: the text changed after the initial analysis (photo appended), so an
+    // unedited caption is regenerated locally even if it came from Gemini.
+    private void checkLocalQuestionModel(Note note, boolean regenerateCaption) {
         if (!QuestionExtraction.supportsLocalModel()
                 || note.hasCompletedQuestionExtraction()) {
             return;
@@ -1970,13 +2088,14 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (status == QuestionModelStatus.AVAILABLE) {
-                startLocalQuestionExtraction(note);
+                startLocalQuestionExtraction(note, regenerateCaption);
                 return;
             }
             hideProgress();
             renderNotes();
             if (status == QuestionModelStatus.DOWNLOADABLE) {
-                confirmLocalModelDownload(() -> startLocalQuestionExtraction(note));
+                confirmLocalModelDownload(
+                        () -> startLocalQuestionExtraction(note, regenerateCaption));
             }
         });
     }
@@ -2029,12 +2148,12 @@ public final class MainActivity extends Activity {
         }));
     }
 
-    private void startLocalQuestionExtraction(Note note) {
+    private void startLocalQuestionExtraction(Note note, boolean regenerateCaption) {
         progressDialog.setMessage("Fragen werden lokal erkannt …");
         QuestionExtraction.extract(note.recognizedText, executor, (questions, error) -> {
             if (error != null) {
                 persistQuestionStatus(note, Note.QUESTION_STATUS_ERROR);
-                postToScreen(() -> {
+                suggestLocalCaption(note, regenerateCaption, () -> {
                     hideProgress();
                     renderNotes();
                     showError("Fragen konnten lokal nicht extrahiert werden. "
@@ -2044,20 +2163,46 @@ public final class MainActivity extends Activity {
             }
             try {
                 saveQuestionResults(note, questions, "local");
-                postToScreen(() -> {
-                    hideProgress();
-                    renderNotes();
-                    toast(questions.isEmpty()
-                            ? "Keine Fragen oder Arbeitsaufträge gefunden."
-                            : questions.size() + " Fragen oder Arbeitsaufträge lokal erkannt.");
-                });
             } catch (Exception exception) {
                 postToScreen(() -> {
                     hideProgress();
                     showError("Die Fragen konnten nicht verschlüsselt gespeichert werden. "
                             + usefulMessage(exception));
                 });
+                return;
             }
+            suggestLocalCaption(note, regenerateCaption, () -> {
+                hideProgress();
+                renderNotes();
+                toast(questions.isEmpty()
+                        ? "Keine Fragen oder Arbeitsaufträge gefunden."
+                        : questions.size() + " Fragen oder Arbeitsaufträge lokal erkannt.");
+            });
+        });
+    }
+
+    // Runs on a background thread; manual captions are always kept. The initial Gemini caption
+    // (entry with a summary) is kept unless the text changed afterwards (regenerateCaption).
+    private void suggestLocalCaption(Note note, boolean regenerateCaption,
+                                     Runnable onScreenDone) {
+        if (note.captionEdited || (!regenerateCaption && !note.summary.isEmpty())) {
+            postToScreen(onScreenDone);
+            return;
+        }
+        postToScreen(() -> {
+            if (progressDialog != null) {
+                progressDialog.setMessage("Titel wird lokal erstellt …");
+            }
+        });
+        QuestionExtraction.suggestCaption(note.recognizedText, executor, (caption, error) -> {
+            if (error == null) {
+                try {
+                    note.applySuggestedCaptionAndSave(caption, this::saveNotes);
+                } catch (Exception exception) {
+                    diagnostics.recordEvent("Lokaler Titel konnte nicht gespeichert werden");
+                }
+            }
+            postToScreen(onScreenDone);
         });
     }
 
@@ -2096,13 +2241,219 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void showCaptionDialog(Note note) {
+        if (!canStartOperation()) {
+            return;
+        }
+        EditText field = editField("Bezeichnung");
+        field.setText(note.caption);
+        field.setSelection(field.getText().length());
+        field.setSingleLine(true);
+        LinearLayout container = new LinearLayout(this);
+        container.setPadding(dp(20), dp(8), dp(20), 0);
+        container.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Bezeichnung bearbeiten")
+                .setView(container)
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Speichern", (dialog, which) -> {
+                    String caption = field.getText().toString();
+                    if (caption.trim().isEmpty()) {
+                        toast("Die Bezeichnung darf nicht leer sein. Die bisherige bleibt "
+                                + "erhalten.");
+                        return;
+                    }
+                    saveCaption(note, caption);
+                })
+                .show();
+    }
+
+    private void saveCaption(Note note, String caption) {
+        if (!showProgress("Bezeichnung wird gespeichert …")) {
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                note.renameAndSave(caption, this::saveNotes);
+                postToScreen(() -> {
+                    hideProgress();
+                    renderNotes();
+                });
+            } catch (Exception exception) {
+                postToScreen(() -> {
+                    hideProgress();
+                    showError("Die Bezeichnung konnte nicht gespeichert werden. "
+                            + usefulMessage(exception));
+                });
+            }
+        });
+    }
+
+    private void requestAppendPhoto(Note note) {
+        if (!canStartOperation()) {
+            return;
+        }
+        pendingAppendNoteId = note.id;
+        pendingSubject = null;
+        pendingGrade = null;
+        showPhotoSourceDialog();
+    }
+
+    private void startAppendOcr(Uri uri, Note note) {
+        if (!showProgress("Foto wird lokal ausgelesen …")) {
+            clearPendingCameraPhoto(uri);
+            return;
+        }
+        executor.execute(() -> {
+            byte[] image;
+            String recognizedText;
+            try {
+                image = readAndResizeImage(uri);
+                recognizedText = LocalOcr.recognize(image);
+                if (recognizedText.trim().isEmpty()) {
+                    throw new IllegalStateException("Auf dem Foto wurde kein Text erkannt.");
+                }
+            } catch (Exception exception) {
+                postToScreen(() -> {
+                    hideProgress();
+                    showAppendOcrFailure(uri, note, exception);
+                });
+                return;
+            }
+            finishAppendPhoto(uri, note, image, recognizedText);
+        });
+    }
+
+    // Runs on the executor; persists the photo and restarts the local analysis on success.
+    private void finishAppendPhoto(Uri uri, Note note, byte[] image, String recognizedText) {
+        try {
+            appendPhoto(note, image, recognizedText);
+        } catch (Exception exception) {
+            postToScreen(() -> {
+                hideProgress();
+                clearPendingCameraPhoto(uri);
+                showError("Das Foto konnte nicht hinzugefügt werden. Der Hefteintrag "
+                        + "bleibt unverändert. " + usefulMessage(exception));
+            });
+            return;
+        }
+        postToScreen(() -> {
+            hideProgress();
+            clearPendingCameraPhoto(uri);
+            renderNotes();
+            toast("Foto hinzugefügt. Die Analyse wird erneut gestartet.");
+            checkLocalQuestionModel(note, true);
+        });
+    }
+
+    private void appendPhoto(Note note, byte[] image, String recognizedText) throws Exception {
+        String imageFile = UUID.randomUUID() + ".enc";
+        File encryptedImage = new File(new File(getFilesDir(), "notes"), imageFile);
+        writeEncrypted(encryptedImage, image);
+        try {
+            note.appendPhotoAndSave(imageFile, recognizedText, this::saveNotes);
+        } catch (Exception exception) {
+            if (encryptedImage.exists() && !encryptedImage.delete()) {
+                exception.addSuppressed(new IllegalStateException(
+                        "Das verschlüsselte Foto konnte nach einem Speicherfehler "
+                                + "nicht entfernt werden."));
+            }
+            throw exception;
+        }
+    }
+
+    private void showAppendOcrFailure(Uri uri, Note note, Exception exception) {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Foto konnte lokal nicht ausgelesen werden")
+                .setMessage(usefulMessage(exception)
+                        + "\n\nDu kannst ein anderes Foto wählen oder das Foto nach "
+                        + "separater Zustimmung an Google Gemini senden. Der Hefteintrag "
+                        + "bleibt bis dahin unverändert.")
+                .setNegativeButton("Schließen",
+                        (shown, which) -> clearPendingCameraPhoto(uri))
+                .setNeutralButton("Anderes Foto", (shown, which) -> {
+                    clearPendingCameraPhoto(uri);
+                    requestAppendPhoto(note);
+                })
+                .setPositiveButton("Foto mit Gemini auslesen", (shown, which) ->
+                        showAppendPhotoConsent(uri, note))
+                .create();
+        dialog.setOnCancelListener(ignored -> clearPendingCameraPhoto(uri));
+        dialog.show();
+    }
+
+    private void showAppendPhotoConsent(Uri uri, Note note) {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Foto an Google Gemini senden?")
+                .setMessage("Das neue Foto sowie Fach und Klassenstufe werden zur "
+                        + "Texterkennung an Google Gemini übertragen. Vermeide persönliche "
+                        + "Schülerdaten. Die Übertragung startet nur nach deiner Bestätigung.")
+                .setNegativeButton("Abbrechen",
+                        (shown, which) -> clearPendingCameraPhoto(uri))
+                .setPositiveButton("Foto senden", (shown, which) -> {
+                    if (getApiKeyOrPrompt()) {
+                        startAppendGemini(uri, note);
+                    } else {
+                        clearPendingCameraPhoto(uri);
+                    }
+                })
+                .create();
+        dialog.setOnCancelListener(ignored -> clearPendingCameraPhoto(uri));
+        dialog.show();
+    }
+
+    private void startAppendGemini(Uri uri, Note note) {
+        final String apiKey;
+        try {
+            apiKey = secureStorage.getApiKey();
+        } catch (Exception exception) {
+            clearPendingCameraPhoto(uri);
+            showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
+                    + usefulMessage(exception));
+            return;
+        }
+        if (apiKey == null || apiKey.isEmpty()) {
+            clearPendingCameraPhoto(uri);
+            toast("Bitte zuerst in Gemini einen API-Schlüssel hinterlegen.");
+            return;
+        }
+        if (!showProgress("Foto wird an Gemini gesendet …")) {
+            clearPendingCameraPhoto(uri);
+            return;
+        }
+        executor.execute(() -> {
+            diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (Foto hinzufügen)");
+            byte[] image;
+            String recognizedText;
+            try {
+                image = readAndResizeImage(uri);
+                recognizedText = GeminiClient.recognizePhotoText(image, apiKey, note.subject,
+                        note.grade);
+            } catch (Exception exception) {
+                String entry = logPhotoFailure("Hinzugefügtes Foto konnte nicht analysiert "
+                        + "werden", exception);
+                postToScreen(() -> {
+                    hideProgress();
+                    clearPendingCameraPhoto(uri);
+                    showPhotoError("Das Foto konnte nicht verarbeitet werden. Der Hefteintrag "
+                            + "bleibt unverändert. " + usefulMessage(exception), entry);
+                });
+                return;
+            }
+            finishAppendPhoto(uri, note, image, recognizedText);
+        });
+    }
+
     private void confirmDelete(Note note) {
         if (!canStartOperation()) {
             return;
         }
         new AlertDialog.Builder(this)
                 .setTitle("Hefteintrag löschen?")
-                .setMessage("Foto, erkannter Text und Übungsaufgaben werden von diesem "
+                .setMessage((note.imageFiles.size() == 1 ? "Foto" : "Alle "
+                        + note.imageFiles.size() + " Fotos")
+                        + ", erkannter Text und Übungsaufgaben werden von diesem "
                         + "Gerät gelöscht.")
                 .setNegativeButton("Abbrechen", null)
                 .setPositiveButton("Löschen", (dialog, which) -> deleteNote(note))
@@ -2131,8 +2482,14 @@ public final class MainActivity extends Activity {
                 });
                 return;
             }
-            File image = new File(new File(getFilesDir(), "notes"), note.imageFile);
-            boolean imageRemoved = !image.exists() || image.delete();
+            boolean removedAll = true;
+            for (String imageFile : note.imageFiles) {
+                File image = new File(new File(getFilesDir(), "notes"), imageFile);
+                if (image.exists() && !image.delete()) {
+                    removedAll = false;
+                }
+            }
+            boolean imageRemoved = removedAll;
             postToScreen(() -> {
                 hideProgress();
                 renderNotes();
@@ -2321,7 +2678,34 @@ public final class MainActivity extends Activity {
     }
 
     private void showRecognizedText(Note note) {
-        contentDialog("Erkannter Hefteintrag", note.recognizedText)
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(14), dp(20), dp(16));
+        body.addView(text(note.recognizedText, 15, TEXT, false));
+        TextView questionHeading = text("FRAGEN UND ARBEITSAUFTRÄGE", 12, MUTED, true);
+        questionHeading.setPadding(0, dp(18), 0, dp(4));
+        body.addView(questionHeading);
+        TextView questionStatus = text(questionStatusText(note), 13, MUTED, false);
+        questionStatus.setPadding(0, 0, 0, dp(6));
+        body.addView(questionStatus);
+        String modelReadiness = localQuestionModelReadiness();
+        if (modelReadiness != null) {
+            body.addView(text(modelReadiness, 13, MUTED, false));
+        }
+        for (Note.Question question : note.questions) {
+            TextView questionText = text(question.text, 14, TEXT, true);
+            questionText.setPadding(0, dp(6), 0, dp(2));
+            body.addView(questionText);
+            TextView sourceText = text("Quelle: " + question.sourceText, 12, MUTED, false);
+            sourceText.setPadding(dp(8), 0, 0, dp(6));
+            body.addView(sourceText);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        new AlertDialog.Builder(this)
+                .setTitle("Erkannter Hefteintrag")
+                .setView(scroll)
+                .setPositiveButton("Schließen", null)
                 .setNeutralButton("Text erneut analysieren",
                         (dialog, which) -> showPhotoTextModeDialog(note))
                 .show();
@@ -2330,7 +2714,10 @@ public final class MainActivity extends Activity {
     private void showPhotoTextModeDialog(Note note) {
         new AlertDialog.Builder(this)
                 .setTitle("Text erneut analysieren")
-                .setMessage("Das gespeicherte Foto wird erneut ausgelesen.")
+                .setMessage(note.imageFiles.size() == 1
+                        ? "Das gespeicherte Foto wird erneut ausgelesen."
+                        : "Die " + note.imageFiles.size()
+                                + " gespeicherten Fotos werden erneut ausgelesen.")
                 .setNegativeButton("Abbrechen", (dialog, which) -> showRecognizedText(note))
                 .setNeutralButton("Lokal", (dialog, which) -> rereadPhoto(note, null))
                 .setPositiveButton("Mit Gemini", (dialog, which) -> requestCloudPhotoText(note))
@@ -2454,6 +2841,17 @@ public final class MainActivity extends Activity {
         return button;
     }
 
+    private ImageButton iconButton(int drawable, String description, int tint, int background) {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(drawable);
+        button.setColorFilter(tint);
+        button.setContentDescription(description);
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        button.setPadding(dp(8), dp(8), dp(8), dp(8));
+        button.setBackground(rounded(background, dp(12)));
+        return button;
+    }
+
     private GradientDrawable rounded(int color, int radius) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
@@ -2492,8 +2890,10 @@ public final class MainActivity extends Activity {
         String error;
         ExerciseScreen exerciseScreen;
         int exerciseIndex;
+        boolean quizReturnsToList;
 
         void clearQuiz() {
+            quizReturnsToList = false;
             noteId = null;
             session = null;
             screen = null;

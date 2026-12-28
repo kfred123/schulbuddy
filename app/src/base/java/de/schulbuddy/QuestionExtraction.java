@@ -30,4 +30,10 @@ final class QuestionExtraction {
         executor.execute(() -> callback.onComplete(null,
                 new IllegalStateException("Diese App-Variante enthält keine lokale KI.")));
     }
+
+    static void suggestCaption(String text, Executor executor,
+                               QuestionExtractionCallbacks.Caption callback) {
+        executor.execute(() -> callback.onComplete(null,
+                new IllegalStateException("Diese App-Variante enthält keine lokale KI.")));
+    }
 }

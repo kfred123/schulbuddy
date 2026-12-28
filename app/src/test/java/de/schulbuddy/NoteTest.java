@@ -168,4 +168,120 @@ public class NoteTest {
         assertEquals("", note.keywords);
         assertEquals(Collections.singletonList(previous), note.exercises);
     }
+
+    @Test
+    public void legacyNoteGetsSinglePhotoListAndCaptionFromSummary() throws Exception {
+        JSONObject legacyNote = new JSONObject()
+                .put("id", "id").put("subject", "Mathe").put("grade", "5")
+                .put("createdAt", 1L).put("imageFile", "image.enc")
+                .put("recognizedText", "Text")
+                .put("summary", "Brüche werden addiert. Danach wird gekürzt.")
+                .put("keywords", "");
+
+        Note restored = Note.fromJson(legacyNote);
+
+        assertEquals(Collections.singletonList("image.enc"), restored.imageFiles);
+        assertEquals("Brüche werden addiert", restored.caption);
+        assertFalse(restored.captionEdited);
+    }
+
+    @Test
+    public void legacyNoteWithoutSummaryUsesSubjectAndDateCaption() throws Exception {
+        JSONObject legacyNote = new JSONObject()
+                .put("id", "id").put("subject", "Mathe").put("grade", "5")
+                .put("createdAt", 1L).put("imageFile", "image.enc")
+                .put("recognizedText", "Text").put("summary", "").put("keywords", "");
+
+        Note restored = Note.fromJson(legacyNote);
+
+        assertEquals(Note.fallbackCaption("Mathe", 1L), restored.caption);
+        assertTrue(restored.caption.startsWith("Mathe · "));
+    }
+
+    @Test
+    public void multiplePhotosAndEditedCaptionSurviveRoundTrip() throws Exception {
+        Note note = new Note("id", "Mathe", "5", 1L, Arrays.asList("a.enc", "b.enc"),
+                "Text", "", "", new ArrayList<>(), new ArrayList<>(),
+                Note.QUESTION_STATUS_NOT_RUN, "", new ArrayList<>(), "Brüche", true);
+
+        JSONObject json = note.toJson();
+        Note restored = Note.fromJson(json);
+
+        assertEquals("a.enc", json.getString("imageFile"));
+        assertEquals(Arrays.asList("a.enc", "b.enc"), restored.imageFiles);
+        assertEquals("Brüche", restored.caption);
+        assertTrue(restored.captionEdited);
+    }
+
+    @Test
+    public void shortenCaptionLimitsLengthAtWordBoundary() {
+        assertEquals("Kurz", Note.shortenCaption("  Kurz.  "));
+        assertEquals("Warum regnet es?", Note.shortenCaption("Warum regnet es? Weil..."));
+        assertEquals("Zeile eins Zeile zwei", Note.shortenCaption("Zeile eins\nZeile  zwei"));
+        assertEquals("", Note.shortenCaption("   "));
+        assertEquals("", Note.shortenCaption(null));
+        String shortened = Note.shortenCaption(
+                "Dies ist eine sehr lange Zusammenfassung ohne Punkt die deutlich mehr als "
+                        + "sechzig Zeichen umfasst");
+        assertTrue(shortened.length() <= Note.MAX_CAPTION_LENGTH);
+        assertTrue(shortened.endsWith("…"));
+        assertFalse(shortened.contains(" …"));
+    }
+
+    @Test
+    public void captionEditsAndSuggestionsRespectManualCaption() throws Exception {
+        Note note = new Note("id", "Mathe", "5", 1L, "a.enc", "Text", "", "",
+                new ArrayList<>(), new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "",
+                new ArrayList<>());
+        String fallback = note.caption;
+
+        assertThrows(IOException.class, () -> note.applySuggestedCaptionAndSave("Brüche",
+                () -> { throw new IOException("Speichern fehlgeschlagen"); }));
+        assertEquals(fallback, note.caption);
+        assertTrue(note.applySuggestedCaptionAndSave("Brüche", () -> { }));
+        assertEquals("Brüche", note.caption);
+
+        assertThrows(IllegalArgumentException.class, () -> note.renameAndSave("  ", () -> { }));
+        assertThrows(IOException.class, () -> note.renameAndSave("Eigene",
+                () -> { throw new IOException("Speichern fehlgeschlagen"); }));
+        assertEquals("Brüche", note.caption);
+        assertFalse(note.captionEdited);
+
+        note.renameAndSave(" Eigene ", () -> { });
+        assertEquals("Eigene", note.caption);
+        assertTrue(note.captionEdited);
+        assertFalse(note.applySuggestedCaptionAndSave("KI-Vorschlag", () -> {
+            throw new AssertionError("Manual caption must not be overwritten");
+        }));
+        assertEquals("Eigene", note.caption);
+    }
+
+    @Test
+    public void appendPhotoKeepsAnalysisAndRollsBackOnSaveFailure() throws Exception {
+        Note note = new Note("id", "Mathe", "5", 1L, "a.enc", "Seite eins", "Zusammenfassung",
+                "Stichwort", new ArrayList<>(), new ArrayList<>(),
+                Note.QUESTION_STATUS_COMPLETE, "local", new ArrayList<>());
+        note.questions.add(new Note.Question("Seite eins", "Seite eins"));
+        note.quizQuestions.add(new QuizQuestion(QuizQuestion.Type.FREE_TEXT, "Frage?",
+                Collections.emptyList(), "Antwort", "Erklärung"));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> note.appendPhotoAndSave("b.enc", " ", () -> { }));
+        assertThrows(IOException.class, () -> note.appendPhotoAndSave("b.enc", "Seite zwei",
+                () -> { throw new IOException("Speichern fehlgeschlagen"); }));
+        assertEquals(Collections.singletonList("a.enc"), note.imageFiles);
+        assertEquals("Seite eins", note.recognizedText);
+        assertEquals(1, note.questions.size());
+        assertEquals(Note.QUESTION_STATUS_COMPLETE, note.questionExtractionStatus);
+
+        note.appendPhotoAndSave("b.enc", " Seite zwei ", () -> { });
+
+        assertEquals(Arrays.asList("a.enc", "b.enc"), note.imageFiles);
+        assertEquals("Seite eins\n\nSeite zwei", note.recognizedText);
+        assertTrue(note.questions.isEmpty());
+        assertEquals(Note.QUESTION_STATUS_NOT_RUN, note.questionExtractionStatus);
+        assertEquals("Zusammenfassung", note.summary);
+        assertEquals("Stichwort", note.keywords);
+        assertEquals(1, note.quizQuestions.size());
+    }
 }
