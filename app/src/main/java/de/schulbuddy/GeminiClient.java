@@ -149,14 +149,16 @@ final class GeminiClient {
         }
     }
 
-    static List<QuizQuestion> generateExercises(Note note, String userPrompt, String apiKey)
+    static List<QuizQuestion> generateExercises(Note note, ExerciseGeneration.Settings settings,
+                                                String apiKey)
             throws IOException, JSONException {
         return ExerciseGeneration.parse(getFirstText(
-                sendRequest(exerciseRequest(note, userPrompt), apiKey)));
+                sendRequest(exerciseRequest(note, settings), apiKey)), settings);
     }
 
-    static JSONObject exerciseRequest(Note note, String userPrompt) throws JSONException {
-        String prompt = ExerciseGeneration.prompt(note, userPrompt);
+    static JSONObject exerciseRequest(Note note, ExerciseGeneration.Settings settings)
+            throws JSONException {
+        String prompt = ExerciseGeneration.prompt(note, settings);
         return new JSONObject()
                 .put("contents", new JSONArray().put(new JSONObject()
                         .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))))

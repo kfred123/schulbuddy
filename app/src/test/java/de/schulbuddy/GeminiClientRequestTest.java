@@ -19,19 +19,24 @@ public final class GeminiClientRequestTest {
                 "Erkannter Lernstoff", "Nicht übertragene Zusammenfassung", "Schlagwörter",
                 new ArrayList<>(), new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "",
                 new ArrayList<>());
-        String wish = "Erstelle Verständnisfragen";
-        JSONObject request = GeminiClient.exerciseRequest(note, wish);
+        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(5, 2);
+        JSONObject request = GeminiClient.exerciseRequest(note, settings);
         JSONArray contents = request.getJSONArray("contents");
         JSONArray parts = contents.getJSONObject(0).getJSONArray("parts");
 
         assertEquals(1, contents.length());
         assertEquals(1, parts.length());
         String prompt = parts.getJSONObject(0).getString("text");
-        assertEquals(ExerciseGeneration.prompt(note, wish), prompt);
+        assertEquals(ExerciseGeneration.prompt(note, settings), prompt);
         assertTrue(prompt.contains(note.subject));
         assertTrue(prompt.contains("Klasse " + note.grade));
         assertTrue(prompt.contains(note.recognizedText));
-        assertTrue(prompt.contains(wish));
+        assertTrue(prompt.contains("genau 5 altersgerechte Multiple-Choice-Fragen"));
+        assertTrue(prompt.contains("genau 2 eindeutigen Antwortoptionen je Frage"));
+        assertFalse(prompt.contains("Aufgabenwunsch"));
+        assertFalse(prompt.contains("free_text"));
+        assertEquals("application/json", request.getJSONObject("generationConfig")
+                .getString("responseMimeType"));
         assertFalse(prompt.contains(note.summary));
         assertFalse(prompt.contains(note.keywords));
         assertFalse(prompt.contains(note.imageFiles.get(0)));

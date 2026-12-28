@@ -53,7 +53,10 @@ public class NoteTest {
         Note note = new Note("id", "Mathe", "5", 1L, "image.enc", "Text", "", "",
                 new ArrayList<>(Collections.singletonList(old)), Collections.emptyList(),
                 Note.QUESTION_STATUS_NOT_RUN, "", Collections.emptyList());
-        Note.Exercise added = new Note.Exercise("Neu", "Text", 3L);
+        QuizQuestion choice = new QuizQuestion(QuizQuestion.Type.MULTIPLE_CHOICE, "Frage?",
+                Arrays.asList("Ja", "Nein"), "Ja", "Erklärung");
+        Note.Exercise added = new Note.Exercise(new ExerciseGeneration.Settings(3, 2).label(),
+                Arrays.asList(choice, choice, choice), 3L);
 
         assertThrows(IOException.class, () -> note.addExerciseAndSave(added, () -> {
             throw new IOException("Speichern fehlgeschlagen");

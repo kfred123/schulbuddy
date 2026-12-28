@@ -17,8 +17,7 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Jede Hefteintragskarte trägt eine Bezeichnung, die aus der Analyse vorbelegt wird (Gemini, sonst lokale KI, sonst Fach und Datum) und sich über den Stift neben dem Titel ändern lässt. Eine selbst vergebene Bezeichnung wird nicht mehr automatisch überschrieben.
 - Über das Plus-Symbol einer Karte weitere Fotos aus Galerie oder Kamera zum Hefteintrag hinzufügen. Das neue Foto wird lokal ausgelesen (Gemini nur nach Zustimmung), danach starten Fragenextraktion und Bezeichnungsvorschlag automatisch erneut. Das Papierkorb-Symbol löscht den Hefteintrag samt aller Fotos.
 - Hefteinträge, OCR-Text, extrahierte Fragen, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
-- Über „Übungsgruppen ansehen“ das Quiz aus der Analyse starten, unter „Übungsaufgaben erstellen“ zwischen lokaler Erstellung (falls verfügbar) und Gemini wählen, Aufgaben nach einer eigenen Freitextvorgabe erstellen, je Lauf auflisten und
-  Frage für Frage bearbeiten; ältere Textläufe bleiben lesbar.
+- Über „Übungsgruppen ansehen“ das Quiz aus der Analyse starten. Unter „Übungsaufgaben erstellen“ zwischen lokaler Erstellung (falls verfügbar) und Gemini wählen und 3 bis 5 Multiple-Choice-Fragen mit je 2 bis 4 Antwortoptionen erstellen. Die Aufgaben werden pro Lauf gespeichert und Frage für Frage bearbeitet; ältere Textläufe bleiben lesbar.
 - API-Schlüssel sowie lokal gespeicherte Hefteinträge und Fotos mit Android Keystore und AES-256-GCM verschlüsseln.
 - Android-Cloud-Backups und Geräteübertragungen persönlicher Inhalte ausschließen.
 
@@ -113,7 +112,7 @@ Schlüssel noch ein API-Schlüssel werden in den Quellcode oder die App eingebet
 
 Die Texterkennung eines Hefteintrags läuft standardmäßig offline auf dem Gerät. Auf
 kompatiblen Android-Geräten kann die Nano-Variante vorhandene Fragen und Arbeitsaufträge
-lokal extrahieren und neue Übungsaufgaben aus dem Lernstoff und dem Aufgabenwunsch
+lokal extrahieren und neue Multiple-Choice-Aufgaben aus dem Lernstoff
 erstellen. Falls Gemini Nano nicht verfügbar ist, bleiben Foto und OCR-Text lokal;
 die App wechselt nicht automatisch in die Cloud. Ein Nano-Modell kann nach ausdrücklicher
 Auswahl direkt von Google auf das Gerät geladen werden. Dieser Download überträgt keine
@@ -124,15 +123,17 @@ Erneutes Auslesen mit Gemini sendet erst nach ausdrücklicher Bestätigung das F
 und Klassenstufe zur reinen Texterkennung. Schlägt die lokale Texterkennung beim ersten
 Import fehl, kann Gemini nach gesonderter Bestätigung zusätzlich Zusammenfassung,
 Stichwörter und Quizfragen erstellen. Gemini-Übungserstellung überträgt erst nach
-Bestätigung den erkannten Text, Fach, Klassenstufe und Aufgabenwunsch, aber kein Foto.
+Bestätigung den erkannten Text, Fach, Klassenstufe sowie die gewählte Anzahl an Fragen und
+Antwortoptionen je Frage, aber kein Foto.
 Vorher Namen und andere persönliche Daten aus Fotos entfernen und
 die Schulregeln, geltende Datenschutzpflichten sowie Googles aktuelle Bedingungen prüfen.
 Die App richtet weder ein Backend noch eine Google-Kontoanmeldung ein und prüft keine
 Schulrichtlinien.
 
-Beim Start eines Quiz oder einer Übungsgruppe fragt die App einmalig für die jeweilige
-Sitzung nach Zustimmung zur Freitextbewertung. Multiple-Choice-Antworten werden lokal
-geprüft. Nach Zustimmung sendet die App für jede Freitextfrage nur die Frage, die
+Neue Übungsgruppen werden ohne Gemini-Schlüssel oder Freitext-Zustimmung bearbeitet und
+Multiple-Choice-Antworten lokal geprüft. Beim Start eines Analyse-Quiz oder einer älteren
+Übungsgruppe mit Freitextfragen fragt die App einmalig für die jeweilige Sitzung nach
+Zustimmung zur Freitextbewertung. Nach Zustimmung sendet die App für jede Freitextfrage nur die Frage, die
 eingegebene Antwort und die Musterantwort zur Bewertung an Gemini. Antworten und
 Ergebnisse werden nicht dauerhaft gespeichert; beim Verlassen beginnt ein Lauf erneut.
 

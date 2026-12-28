@@ -8,7 +8,6 @@ import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -369,15 +368,15 @@ final class Note {
             if (quizQuestions == null || quizQuestions.size() < 3 || quizQuestions.size() > 5) {
                 throw new IllegalArgumentException("Ungültige Anzahl an Übungsfragen.");
             }
-            EnumSet<QuizQuestion.Type> types = EnumSet.noneOf(QuizQuestion.Type.class);
+            boolean hasMultipleChoice = false;
             for (QuizQuestion question : quizQuestions) {
                 if (question == null) {
                     throw new IllegalArgumentException("Ungültige Übungsfrage.");
                 }
-                types.add(question.type);
+                hasMultipleChoice |= question.type == QuizQuestion.Type.MULTIPLE_CHOICE;
             }
-            if (types.size() != QuizQuestion.Type.values().length) {
-                throw new IllegalArgumentException("Übungsaufgaben benötigen beide Fragetypen.");
+            if (!hasMultipleChoice) {
+                throw new IllegalArgumentException("Übungsaufgaben benötigen Multiple-Choice-Fragen.");
             }
             this.prompt = prompt;
             this.text = null;
