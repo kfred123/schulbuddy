@@ -57,11 +57,9 @@ final class QuestionExtraction {
 
     static void generateExercises(Note note, ExerciseGeneration.Settings settings, Executor executor,
                                   ExerciseGeneration.Result callback) {
-        String prompt = ExerciseGeneration.prompt(note, settings);
-        run(executor, model -> {
-            String response = await(model.generateContent(prompt)).getCandidates().get(0).getText();
-            return ExerciseGeneration.parse(response, settings);
-        }, callback::onComplete);
+        run(executor, model -> ExerciseGeneration.generateLocally(note, settings,
+                prompt -> await(model.generateContent(prompt)).getCandidates().get(0).getText()),
+                callback::onComplete);
     }
 
     static void suggestCaption(String text, Executor executor,

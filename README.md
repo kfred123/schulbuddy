@@ -17,7 +17,7 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Jede Hefteintragskarte trägt eine Bezeichnung, die aus der Analyse vorbelegt wird (Gemini, sonst lokale KI, sonst Fach und Datum) und sich über den Stift neben dem Titel ändern lässt. Eine selbst vergebene Bezeichnung wird nicht mehr automatisch überschrieben.
 - Über das Plus-Symbol einer Karte weitere Fotos aus Galerie oder Kamera zum Hefteintrag hinzufügen. Das neue Foto wird lokal ausgelesen (Gemini nur nach Zustimmung), danach starten Fragenextraktion und Bezeichnungsvorschlag automatisch erneut. Das Papierkorb-Symbol löscht den Hefteintrag samt aller Fotos.
 - Hefteinträge, OCR-Text, extrahierte Fragen, automatisch erzeugte Quizze und zusätzliche Übungen ansehen und löschen.
-- Über „Übungsgruppen ansehen“ das Quiz aus der Analyse starten. Unter „Übungsaufgaben erstellen“ zwischen lokaler Erstellung (falls verfügbar) und Gemini wählen und 3 bis 5 Multiple-Choice-Fragen mit je 2 bis 4 Antwortoptionen erstellen. Die Aufgaben werden pro Lauf gespeichert und Frage für Frage bearbeitet; ältere Textläufe bleiben lesbar.
+- Über „Übungsgruppen ansehen“ das Quiz aus der Analyse starten. Unter „Übungsaufgaben erstellen“ zwischen lokaler Erstellung (falls verfügbar) und Gemini wählen, 1 bis 30 Multiple-Choice-Fragen ins Zahlenfeld eingeben und je Frage 2 bis 8 Antwortoptionen am Schieberegler einstellen (Standard: 4). Die Aufgaben werden pro Lauf gespeichert und Frage für Frage bearbeitet; ältere Textläufe bleiben lesbar.
 - API-Schlüssel sowie lokal gespeicherte Hefteinträge und Fotos mit Android Keystore und AES-256-GCM verschlüsseln.
 - Android-Cloud-Backups und Geräteübertragungen persönlicher Inhalte ausschließen.
 

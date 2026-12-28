@@ -7,8 +7,13 @@ Der Einstellungsdialog für zusätzliche Übungsaufgaben MUST für lokale und Ge
 
 #### Scenario: Anzahlen auswählen
 - **WHEN** Lernende nach der Wahl des Erstellungswegs den Einstellungsdialog öffnen
-- **THEN** können sie 3 bis 5 Fragen und 2 bis 4 Antwortoptionen je Frage in festen Auswahlen einstellen
+- **THEN** können sie eine ganze Zahl von 1 bis 30 in das Fragenfeld eingeben und am Schieberegler 2 bis 8 Antwortoptionen je Frage einstellen
+- **AND** der eingestellte Reglerwert wird angezeigt
 - **AND** ohne Änderung sind 3 Fragen mit jeweils 4 Antwortoptionen vorausgewählt
+
+#### Scenario: Ungültige Fragenanzahl
+- **WHEN** Lernende mit leerer oder ungültiger Fragenanzahl bestätigen
+- **THEN** bleibt der Einstellungsdialog mit einem Hinweis auf den gültigen Bereich geöffnet und die Generierung startet nicht
 
 #### Scenario: Einstellungen abbrechen
 - **WHEN** Lernende den Einstellungsdialog abbrechen

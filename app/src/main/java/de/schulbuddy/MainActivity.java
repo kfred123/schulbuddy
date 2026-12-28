@@ -36,7 +36,7 @@ import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
-import android.widget.Spinner;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
@@ -979,50 +979,74 @@ public final class MainActivity extends Activity {
     private void showExerciseSettings(Note note, boolean local) {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(24), dp(12), dp(24), 0);
-        Spinner questions = addExerciseCount(form, "Anzahl der Fragen",
-                ExerciseGeneration.Settings.MIN_QUESTIONS, ExerciseGeneration.Settings.MAX_QUESTIONS,
-                ExerciseGeneration.Settings.DEFAULT_QUESTIONS);
-        Spinner options = addExerciseCount(form, "Antwortoptionen je Frage",
-                ExerciseGeneration.Settings.MIN_OPTIONS, ExerciseGeneration.Settings.MAX_OPTIONS,
-                ExerciseGeneration.Settings.DEFAULT_OPTIONS);
-        new AlertDialog.Builder(this)
+        form.setPadding(dp(24), dp(12), dp(24), dp(8));
+
+        String questionRange = ExerciseGeneration.Settings.MIN_QUESTIONS + " bis "
+                + ExerciseGeneration.Settings.MAX_QUESTIONS;
+        TextView questionLabel = text("Anzahl der Fragen (" + questionRange + ")", 16, TEXT, false);
+        EditText questions = editField(null);
+        questions.setId(View.generateViewId());
+        questions.setSingleLine(true);
+        questions.setInputType(InputType.TYPE_CLASS_NUMBER);
+        questions.setText(String.valueOf(ExerciseGeneration.Settings.DEFAULT_QUESTIONS));
+        questions.setSelectAllOnFocus(true);
+        questionLabel.setLabelFor(questions.getId());
+        form.addView(questionLabel);
+        form.addView(questions);
+
+        int minOptions = ExerciseGeneration.Settings.MIN_OPTIONS;
+        int defaultOptions = ExerciseGeneration.Settings.DEFAULT_OPTIONS;
+        String optionLabel = "Antwortoptionen je Frage: ";
+        TextView optionValue = text(optionLabel + defaultOptions, 16, TEXT, false);
+        optionValue.setPadding(0, dp(12), 0, 0);
+        SeekBar options = new SeekBar(this);
+        options.setId(View.generateViewId());
+        optionValue.setLabelFor(options.getId());
+        options.setMax(ExerciseGeneration.Settings.MAX_OPTIONS - minOptions);
+        options.setProgress(defaultOptions - minOptions);
+        options.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                optionValue.setText(optionLabel + (minOptions + progress));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        form.addView(optionValue);
+        form.addView(options);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Übungsaufgaben · " + note.subject)
-                .setView(form)
+                .setView(scroll)
                 .setNegativeButton("Abbrechen", null)
-                .setPositiveButton("Aufgaben erstellen", (dialog, which) -> {
-                    ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(
-                            ExerciseGeneration.Settings.MIN_QUESTIONS
-                                    + questions.getSelectedItemPosition(),
-                            ExerciseGeneration.Settings.MIN_OPTIONS
-                                    + options.getSelectedItemPosition());
+                .setPositiveButton("Aufgaben erstellen", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    ExerciseGeneration.Settings settings;
+                    try {
+                        settings = new ExerciseGeneration.Settings(
+                                Integer.parseInt(questions.getText().toString().trim()),
+                                minOptions + options.getProgress());
+                    } catch (IllegalArgumentException exception) {
+                        questions.requestFocus();
+                        questions.setError("Gib eine Anzahl von " + questionRange + " ein.");
+                        return;
+                    }
+                    dialog.dismiss();
                     if (local) {
                         startLocalExerciseGeneration(note, settings);
                     } else {
                         startExerciseGeneration(note, settings);
                     }
-                })
-                .show();
-    }
-
-    private Spinner addExerciseCount(LinearLayout form, String label, int min, int max,
-                                     int defaultValue) {
-        Spinner spinner = new Spinner(this);
-        spinner.setId(View.generateViewId());
-        Integer[] values = new Integer[max - min + 1];
-        for (int value = min; value <= max; value++) {
-            values[value - min] = value;
-        }
-        ArrayAdapter<Integer> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, values);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-        spinner.setSelection(defaultValue - min);
-        TextView heading = text(label, 16, TEXT, false);
-        heading.setLabelFor(spinner.getId());
-        form.addView(heading);
-        form.addView(spinner);
-        return spinner;
+                }));
+        dialog.show();
     }
 
     private void startExerciseGeneration(Note note, ExerciseGeneration.Settings settings) {

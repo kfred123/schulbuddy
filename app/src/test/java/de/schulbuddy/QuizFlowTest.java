@@ -83,13 +83,14 @@ public class QuizFlowTest {
 
     @Test
     public void generatedMultipleChoiceGroupCanBeSavedAndCompletedWithoutConsent() throws Exception {
-        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(3, 2);
+        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(30, 8);
         JSONArray items = new JSONArray();
-        for (int i = 1; i <= 3; i++) {
+        for (int i = 1; i <= settings.questionCount; i++) {
             items.put(new JSONObject()
                     .put("type", "multiple_choice")
                     .put("prompt", "Frage " + i)
-                    .put("options", new JSONArray().put("Ja").put("Nein"))
+                    .put("options", new JSONArray(Arrays.asList(
+                            "Ja", "Nein", "A", "B", "C", "D", "E", "F")))
                     .put("answer", "Ja")
                     .put("explanation", "Erklärung"));
         }
@@ -102,11 +103,11 @@ public class QuizFlowTest {
         note.addExerciseAndSave(group, () -> { });
 
         Note.Exercise stored = Note.fromJson(note.toJson()).exercises.get(0);
-        assertEquals("3 Fragen · 2 Optionen je Frage", stored.prompt);
+        assertEquals("30 Fragen · 8 Optionen je Frage", stored.prompt);
         QuizSession session = new QuizSession(stored.quizQuestions);
         assertFalse(session.hasFreeTextQuestions());
-        for (int i = 0; i < 3; i++) {
-            assertEquals(2, session.currentQuestion().options.size());
+        for (int i = 0; i < 30; i++) {
+            assertEquals(8, session.currentQuestion().options.size());
             assertEquals(QuizSession.Grade.CORRECT, session.answerMultipleChoice("Ja").grade);
             session.advance();
         }

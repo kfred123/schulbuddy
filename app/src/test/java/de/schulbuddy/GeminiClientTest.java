@@ -6,6 +6,7 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -119,7 +120,7 @@ public class GeminiClientTest {
 
     @Test
     public void exerciseGenerationAcceptsExactMultipleChoiceCountsAtBothLimits() throws Exception {
-        for (int[] counts : new int[][]{{3, 2}, {5, 4}}) {
+        for (int[] counts : new int[][]{{1, 2}, {30, 8}}) {
             JSONObject response = new JSONObject()
                     .put("quizQuestions", exerciseQuestions(counts[0], counts[1]));
             List<QuizQuestion> questions = ExerciseGeneration.parse(
@@ -131,6 +132,54 @@ public class GeminiClientTest {
                 assertEquals(counts[1], question.options.size());
             }
         }
+    }
+
+    @Test
+    public void exerciseSettingsRejectCountsOutsideTheDialogLimits() {
+        assertThrows(IllegalArgumentException.class, () -> new ExerciseGeneration.Settings(0, 4));
+        assertThrows(IllegalArgumentException.class, () -> new ExerciseGeneration.Settings(31, 4));
+        assertThrows(IllegalArgumentException.class, () -> new ExerciseGeneration.Settings(3, 1));
+        assertThrows(IllegalArgumentException.class, () -> new ExerciseGeneration.Settings(3, 9));
+    }
+
+    @Test
+    public void localExerciseGenerationCombinesBatchesAndPersistsTheOptionCountInEveryRequest()
+            throws Exception {
+        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(11, 8);
+        List<String> prompts = new ArrayList<>();
+
+        List<QuizQuestion> questions = ExerciseGeneration.generateLocally(exerciseNote(), settings,
+                prompt -> {
+                    prompts.add(prompt);
+                    return new JSONObject().put("quizQuestions",
+                            exerciseQuestions(prompts.size() == 3 ? 1 : 5, 8)).toString();
+                });
+
+        assertEquals(11, questions.size());
+        assertEquals(3, prompts.size());
+        assertTrue(prompts.get(0).contains("genau 5 altersgerechte Multiple-Choice-Fragen"));
+        assertTrue(prompts.get(1).contains("genau 5 altersgerechte Multiple-Choice-Fragen"));
+        assertTrue(prompts.get(2).contains("genau 1 altersgerechte Multiple-Choice-Frage "));
+        assertTrue(prompts.get(1).contains(questions.get(0).prompt));
+        for (String prompt : prompts) {
+            assertTrue(prompt.contains("genau 8 eindeutigen Antwortoptionen je Frage"));
+            assertTrue(prompt.contains("Erkannter Lernstoff"));
+        }
+    }
+
+    @Test
+    public void localExerciseGenerationFailsTheWholeRunWhenALaterBatchIsInvalid() {
+        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(11, 8);
+        List<String> prompts = new ArrayList<>();
+
+        assertThrows(IOException.class, () -> ExerciseGeneration.generateLocally(
+                exerciseNote(), settings, prompt -> {
+                    prompts.add(prompt);
+                    return new JSONObject().put("quizQuestions",
+                            exerciseQuestions(5, prompts.size() == 1 ? 8 : 7)).toString();
+                }));
+
+        assertEquals(2, prompts.size());
     }
 
     @Test
@@ -208,6 +257,12 @@ public class GeminiClientTest {
                     .put("explanation", "Der Text nennt A."));
         }
         return questions;
+    }
+
+    private static Note exerciseNote() {
+        return new Note("id", "Mathe", "5", 1L, "photo", "Erkannter Lernstoff", "", "",
+                new ArrayList<>(), new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "",
+                new ArrayList<>());
     }
 
     private static JSONObject validAnalysis() throws Exception {

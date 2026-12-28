@@ -365,7 +365,9 @@ final class Note {
         }
 
         Exercise(String prompt, List<QuizQuestion> quizQuestions, long createdAt) {
-            if (quizQuestions == null || quizQuestions.size() < 3 || quizQuestions.size() > 5) {
+            if (quizQuestions == null
+                    || quizQuestions.size() < ExerciseGeneration.Settings.MIN_QUESTIONS
+                    || quizQuestions.size() > ExerciseGeneration.Settings.MAX_QUESTIONS) {
                 throw new IllegalArgumentException("Ungültige Anzahl an Übungsfragen.");
             }
             boolean hasMultipleChoice = false;

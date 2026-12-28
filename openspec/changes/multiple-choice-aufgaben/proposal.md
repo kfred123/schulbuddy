@@ -6,7 +6,7 @@ Wer zusätzliche Übungsaufgaben erstellt, muss bisher einen eigenen Aufgabenwun
 
 ## What Changes
 
-- Der Einstellungsdialog für zusätzliche Übungsaufgaben bietet nur noch die Anzahl der Fragen und die Anzahl der Antwortoptionen je Frage an. Lernstoff und Thema stammen aus dem Hefteintrag.
+- Der Einstellungsdialog für zusätzliche Übungsaufgaben bietet ein Zahlenfeld für 1 bis 30 Fragen und einen Schieberegler für 2 bis 8 Antwortoptionen je Frage mit Standardwert 4. Lernstoff und Thema stammen aus dem Hefteintrag.
 - **BREAKING:** Neue Übungsgruppen aus diesem Dialog enthalten ausschließlich Multiple-Choice-Fragen mit genau den gewählten Anzahlen. Ein eigener Aufgabenwunsch und neue Freitextfragen entfallen.
 - Die separate Auswahl zwischen lokaler Erstellung und Gemini sowie die ausdrückliche Zustimmung für Gemini bleiben erhalten. Bestehende Übungsgruppen und automatisch bei der Fotoanalyse erzeugte Quizze bleiben unverändert nutzbar.
 
