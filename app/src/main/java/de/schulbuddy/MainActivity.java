@@ -289,9 +289,15 @@ public final class MainActivity extends Activity {
     private void handleExerciseBack() {
         String noteId;
         ExerciseScreen screen;
+        boolean quizReturnsToList;
         synchronized (retainedQuizState) {
             noteId = retainedQuizState.noteId;
             screen = retainedQuizState.exerciseScreen;
+            quizReturnsToList = retainedQuizState.quizReturnsToList;
+        }
+        if (screen == null && quizReturnsToList) {
+            finishQuiz();
+            return;
         }
         if (screen == null) {
             if (openSubjectKey != null) {
@@ -758,17 +764,20 @@ public final class MainActivity extends Activity {
             }
             try {
                 StringBuilder text = new StringBuilder();
-                for (String imageFile : note.imageFiles) {
-                    byte[] image = readStoredImage(imageFile);
+                int pageCount = note.imageFiles.size();
+                for (int page = 0; page < pageCount; page++) {
+                    byte[] image = readStoredImage(note.imageFiles.get(page));
                     String pageText = apiKey == null ? LocalOcr.recognize(image)
                             : GeminiClient.recognizePhotoText(image, apiKey, note.subject,
                                     note.grade);
-                    if (!pageText.trim().isEmpty()) {
-                        if (text.length() > 0) {
-                            text.append("\n\n");
-                        }
-                        text.append(pageText.trim());
+                    if (pageText == null || pageText.trim().isEmpty()) {
+                        throw new IllegalStateException("Auf Foto " + (page + 1) + " von "
+                                + pageCount + " wurde kein Text erkannt.");
                     }
+                    if (text.length() > 0) {
+                        text.append("\n\n");
+                    }
+                    text.append(pageText.trim());
                 }
                 String recognizedText = text.toString();
                 boolean changed = note.replaceRecognizedTextAndSave(recognizedText, this::saveNotes);
@@ -1130,6 +1139,7 @@ public final class MainActivity extends Activity {
                     synchronized (retainedQuizState) {
                         retainedQuizState.exerciseScreen = null;
                         retainedQuizState.exerciseIndex = -1;
+                        retainedQuizState.quizReturnsToList = true;
                         retainedQuizState.noteId = note.id;
                         retainedQuizState.session = session;
                         retainedQuizState.screen = QuizScreen.QUESTION;
@@ -1149,6 +1159,7 @@ public final class MainActivity extends Activity {
         String draftResponse;
         QuizSession.AnswerResult feedback;
         String error;
+        boolean returnsToList;
         synchronized (retainedQuizState) {
             if (retainedQuizState.exerciseScreen != null) {
                 restoreExerciseScreen();
@@ -1160,6 +1171,7 @@ public final class MainActivity extends Activity {
             draftResponse = retainedQuizState.draftResponse;
             feedback = retainedQuizState.feedback;
             error = retainedQuizState.error;
+            returnsToList = retainedQuizState.quizReturnsToList;
         }
         if (noteId == null || session == null || screen == null) {
             return;
@@ -1175,6 +1187,9 @@ public final class MainActivity extends Activity {
             clearRetainedQuiz();
             return;
         }
+        if (returnsToList) {
+            renderExerciseList(note);
+        }
         if (screen == QuizScreen.GRADING) {
             showProgress("Antwort wird bewertet …");
             return;
@@ -1183,13 +1198,13 @@ public final class MainActivity extends Activity {
         try {
             apiKey = secureStorage.getApiKey();
         } catch (Exception exception) {
-            clearRetainedQuiz();
+            finishQuiz();
             showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
                     + usefulMessage(exception));
             return;
         }
         if (apiKey == null || apiKey.isEmpty()) {
-            clearRetainedQuiz();
+            finishQuiz();
             showError("Der Gemini-Schlüssel fehlt. Bitte richte ihn erneut ein.");
             return;
         }
@@ -1282,13 +1297,13 @@ public final class MainActivity extends Activity {
                         + " von " + session.questionCount())
                 .setView(scroll)
                 .setNegativeButton("Quiz beenden",
-                        (ignored, which) -> clearRetainedQuiz())
+                        (ignored, which) -> finishQuiz())
                 .setPositiveButton(question.type == QuizQuestion.Type.MULTIPLE_CHOICE
                         ? "Antwort prüfen" : "Antwort bewerten", null)
                 .create();
         dialog.setOnCancelListener(ignored -> {
             if (!isChangingConfigurations()) {
-                clearRetainedQuiz();
+                finishQuiz();
             }
         });
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -1360,13 +1375,13 @@ public final class MainActivity extends Activity {
                 .setTitle("Antwort konnte nicht bewertet werden")
                 .setMessage(error)
                 .setNegativeButton("Quiz beenden",
-                        (ignored, which) -> clearRetainedQuiz())
+                        (ignored, which) -> finishQuiz())
                 .setPositiveButton("Erneut versuchen", (ignored, which) ->
                         gradeFreeTextAnswer(note, session, apiKey, response))
                 .create();
         dialog.setOnCancelListener(ignored -> {
             if (!isChangingConfigurations()) {
-                clearRetainedQuiz();
+                finishQuiz();
             }
         });
         dialog.show();
@@ -1408,7 +1423,6 @@ public final class MainActivity extends Activity {
                     }
                     session.advance();
                     if (session.isComplete()) {
-                        clearRetainedQuiz();
                         showQuizSummary(session);
                     } else {
                         showQuizQuestion(note, session, apiKey, "");
@@ -1417,14 +1431,14 @@ public final class MainActivity extends Activity {
                 .create();
         dialog.setOnCancelListener(ignored -> {
             if (!isChangingConfigurations()) {
-                clearRetainedQuiz();
+                finishQuiz();
             }
         });
         dialog.show();
     }
 
     private void showQuizSummary(QuizSession session) {
-        clearRetainedQuiz();
+        finishQuiz();
         StringBuilder summary = new StringBuilder()
                 .append("Richtig: ")
                 .append(session.correctCount())
@@ -1446,6 +1460,20 @@ public final class MainActivity extends Activity {
                     .append("\n\n");
         }
         showContentDialog("Quiz abgeschlossen", summary.toString().trim());
+    }
+
+    private void finishQuiz() {
+        String noteId;
+        boolean returnsToList;
+        synchronized (retainedQuizState) {
+            noteId = retainedQuizState.noteId;
+            returnsToList = retainedQuizState.quizReturnsToList;
+            retainedQuizState.clearQuiz();
+        }
+        Note note = returnsToList ? findNote(noteId) : null;
+        if (note != null) {
+            showExerciseList(note);
+        }
     }
 
     private void clearRetainedQuiz() {
@@ -1703,6 +1731,10 @@ public final class MainActivity extends Activity {
             retainedQuizState.noteId = note.id;
             retainedQuizState.exerciseScreen = ExerciseScreen.LIST;
         }
+        renderExerciseList(note);
+    }
+
+    private void renderExerciseList(Note note) {
         LinearLayout page = exercisePage("Übungsgruppen · " + note.subject, () -> {
             clearRetainedQuiz();
             buildScreen();
@@ -2040,6 +2072,12 @@ public final class MainActivity extends Activity {
     }
 
     private void checkLocalQuestionModel(Note note) {
+        checkLocalQuestionModel(note, false);
+    }
+
+    // regenerateCaption: the text changed after the initial analysis (photo appended), so an
+    // unedited caption is regenerated locally even if it came from Gemini.
+    private void checkLocalQuestionModel(Note note, boolean regenerateCaption) {
         if (!QuestionExtraction.supportsLocalModel()
                 || note.hasCompletedQuestionExtraction()) {
             return;
@@ -2050,13 +2088,14 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (status == QuestionModelStatus.AVAILABLE) {
-                startLocalQuestionExtraction(note);
+                startLocalQuestionExtraction(note, regenerateCaption);
                 return;
             }
             hideProgress();
             renderNotes();
             if (status == QuestionModelStatus.DOWNLOADABLE) {
-                confirmLocalModelDownload(() -> startLocalQuestionExtraction(note));
+                confirmLocalModelDownload(
+                        () -> startLocalQuestionExtraction(note, regenerateCaption));
             }
         });
     }
@@ -2109,12 +2148,12 @@ public final class MainActivity extends Activity {
         }));
     }
 
-    private void startLocalQuestionExtraction(Note note) {
+    private void startLocalQuestionExtraction(Note note, boolean regenerateCaption) {
         progressDialog.setMessage("Fragen werden lokal erkannt …");
         QuestionExtraction.extract(note.recognizedText, executor, (questions, error) -> {
             if (error != null) {
                 persistQuestionStatus(note, Note.QUESTION_STATUS_ERROR);
-                suggestLocalCaption(note, () -> {
+                suggestLocalCaption(note, regenerateCaption, () -> {
                     hideProgress();
                     renderNotes();
                     showError("Fragen konnten lokal nicht extrahiert werden. "
@@ -2132,7 +2171,7 @@ public final class MainActivity extends Activity {
                 });
                 return;
             }
-            suggestLocalCaption(note, () -> {
+            suggestLocalCaption(note, regenerateCaption, () -> {
                 hideProgress();
                 renderNotes();
                 toast(questions.isEmpty()
@@ -2142,10 +2181,11 @@ public final class MainActivity extends Activity {
         });
     }
 
-    // Runs on a background thread; Gemini captions (entries with a summary) and manual
-    // captions are kept, so only purely local entries get a locally generated caption.
-    private void suggestLocalCaption(Note note, Runnable onScreenDone) {
-        if (note.captionEdited || !note.summary.isEmpty()) {
+    // Runs on a background thread; manual captions are always kept. The initial Gemini caption
+    // (entry with a summary) is kept unless the text changed afterwards (regenerateCaption).
+    private void suggestLocalCaption(Note note, boolean regenerateCaption,
+                                     Runnable onScreenDone) {
+        if (note.captionEdited || (!regenerateCaption && !note.summary.isEmpty())) {
             postToScreen(onScreenDone);
             return;
         }
@@ -2303,7 +2343,7 @@ public final class MainActivity extends Activity {
             clearPendingCameraPhoto(uri);
             renderNotes();
             toast("Foto hinzugefügt. Die Analyse wird erneut gestartet.");
-            checkLocalQuestionModel(note);
+            checkLocalQuestionModel(note, true);
         });
     }
 
@@ -2850,8 +2890,10 @@ public final class MainActivity extends Activity {
         String error;
         ExerciseScreen exerciseScreen;
         int exerciseIndex;
+        boolean quizReturnsToList;
 
         void clearQuiz() {
+            quizReturnsToList = false;
             noteId = null;
             session = null;
             screen = null;
