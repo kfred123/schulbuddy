@@ -37,6 +37,7 @@ final class Note {
     final List<QuizQuestion> quizQuestions;
     String caption;
     boolean captionEdited;
+    String completedAnalysisId = "";
 
     Note(String id, String subject, String grade, long createdAt, String imageFile,
          String recognizedText, String summary, String keywords, List<Exercise> exercises,
@@ -260,7 +261,8 @@ final class Note {
                 .put("questionExtractionSource", questionExtractionSource)
                 .put("quizQuestions", quizArray)
                 .put("caption", caption)
-                .put("captionEdited", captionEdited);
+                .put("captionEdited", captionEdited)
+                .put("completedAnalysisId", completedAnalysisId);
     }
 
     static Note fromJson(JSONObject json) throws JSONException {
@@ -323,7 +325,7 @@ final class Note {
         if (caption.isEmpty()) {
             caption = defaultCaption(subject, createdAt, summary);
         }
-        return new Note(
+        Note note = new Note(
                 json.getString("id"),
                 subject,
                 json.getString("grade"),
@@ -339,6 +341,8 @@ final class Note {
                 quizQuestions,
                 caption,
                 captionEdited);
+        note.completedAnalysisId = json.optString("completedAnalysisId");
+        return note;
     }
 
     static final class Question {

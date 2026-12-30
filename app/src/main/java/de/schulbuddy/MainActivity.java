@@ -9,7 +9,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -17,10 +17,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.text.InputType;
-import android.util.AtomicFile;
-import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
@@ -42,30 +41,20 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
-import androidx.exifinterface.media.ExifInterface;
 import androidx.core.content.FileProvider;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static AppDiagnostics diagnostics;
+    private AppDiagnostics diagnostics;
     private static final int PICK_IMAGE = 21;
     private static final int CAPTURE_IMAGE = 22;
     private static final String STATE_PENDING_SUBJECT = "pendingSubject";
@@ -73,15 +62,26 @@ public final class MainActivity extends Activity {
     private static final String STATE_PENDING_CAMERA_FILE = "pendingCameraFile";
     private static final String STATE_CAMERA_RESULT_PENDING = "cameraResultPending";
     private static final String STATE_PENDING_APPEND_NOTE = "pendingAppendNote";
+    private static final String STATE_PENDING_CLOUD_PHOTO = "pendingCloudPhoto";
     private static final int BACKGROUND = Color.rgb(245, 247, 252);
     private static final int TEXT = Color.rgb(30, 40, 61);
     private static final int MUTED = Color.rgb(91, 103, 125);
     private static final int BLUE = Color.rgb(52, 94, 195);
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final List<Note> notes = new ArrayList<>();
+    private NoteRepository noteRepository;
+    private WorksheetAnalyses worksheets;
+    private AnalysisQueue analyses;
+    private final Runnable analysisObserver = this::refreshAnalysisViews;
+    private List<Note> visibleNotes;
+    private Button analysisSummary;
+    private AlertDialog analysisDialog;
+    private LinearLayout analysisRows;
+    private ScrollView notesScroll;
+    private ScrollView visibleScroll;
+    private String focusedNoteId;
+    private String displayedStorageError;
     private RetainedQuizState retainedQuizState;
     private SecureStorage secureStorage;
-    private File notesFile;
     private LinearLayout noteList;
     private String pendingSubject;
     private String openSubjectKey;
@@ -90,6 +90,7 @@ public final class MainActivity extends Activity {
     private Uri pendingCameraPhotoUri;
     private File pendingCameraPhotoFile;
     private boolean cameraResultPending;
+    private boolean pendingCloudPhoto;
     private AlertDialog progressDialog;
     private QuestionModelStatus localQuestionModelStatus;
     private OnBackInvokedCallback exerciseBackCallback;
@@ -97,13 +98,14 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (diagnostics == null) {
-            diagnostics = new AppDiagnostics(getSharedPreferences("photo_diagnostics", MODE_PRIVATE));
-        }
+        diagnostics = ((SchulbuddyApplication) getApplication()).diagnostics();
         Object retainedState = getLastNonConfigurationInstance();
         retainedQuizState = retainedState instanceof RetainedQuizState
                 ? (RetainedQuizState) retainedState : new RetainedQuizState();
         secureStorage = new SecureStorage(this);
+        noteRepository = ((SchulbuddyApplication) getApplication()).notes();
+        worksheets = ((SchulbuddyApplication) getApplication()).worksheets();
+        analyses = ((SchulbuddyApplication) getApplication()).analyses();
         buildScreen();
         restorePendingCameraPhoto(savedInstanceState);
         cleanupStaleCameraPhotos();
@@ -112,9 +114,8 @@ public final class MainActivity extends Activity {
             showError("Der geschützte Speicher konnte nicht angelegt werden.");
             return;
         }
-        notesFile = new File(getFilesDir(), "notes.enc");
         try {
-            loadNotes();
+            noteRepository.load();
         } catch (Exception exception) {
             showError("Deine lokal verschlüsselten Inhalte konnten nicht gelesen werden. "
                     + "Sie wurden nicht überschrieben. " + exception.getMessage());
@@ -124,6 +125,7 @@ public final class MainActivity extends Activity {
             retainedQuizState.activity = this;
         }
         restoreRetainedQuiz();
+        analyses.observe(analysisObserver);
     }
 
     private void restorePendingCameraPhoto(Bundle savedInstanceState) {
@@ -133,6 +135,7 @@ public final class MainActivity extends Activity {
         pendingSubject = savedInstanceState.getString(STATE_PENDING_SUBJECT);
         pendingGrade = savedInstanceState.getString(STATE_PENDING_GRADE);
         pendingAppendNoteId = savedInstanceState.getString(STATE_PENDING_APPEND_NOTE);
+        pendingCloudPhoto = savedInstanceState.getBoolean(STATE_PENDING_CLOUD_PHOTO);
         if (!savedInstanceState.getBoolean(STATE_CAMERA_RESULT_PENDING)) {
             return;
         }
@@ -190,6 +193,7 @@ public final class MainActivity extends Activity {
         outState.putString(STATE_PENDING_SUBJECT, pendingSubject);
         outState.putString(STATE_PENDING_GRADE, pendingGrade);
         outState.putString(STATE_PENDING_APPEND_NOTE, pendingAppendNoteId);
+        outState.putBoolean(STATE_PENDING_CLOUD_PHOTO, pendingCloudPhoto);
         outState.putBoolean(STATE_CAMERA_RESULT_PENDING, cameraResultPending);
         if (cameraResultPending && pendingCameraPhotoFile != null) {
             outState.putString(STATE_PENDING_CAMERA_FILE,
@@ -224,10 +228,14 @@ public final class MainActivity extends Activity {
                 showError("Die Kamera hat kein verwendbares Foto zurückgegeben.");
                 return;
             }
-            if (appendTarget != null) {
-                startAppendOcr(uri, appendTarget);
+            if (pendingCloudPhoto) {
+                if (appendTarget != null) {
+                    showAppendPhotoConsent(uri, appendTarget);
+                } else {
+                    showPhotoConsent(uri, subject, grade);
+                }
             } else {
-                startLocalOcr(uri, subject, grade);
+                submitPhoto(uri, subject, grade, appendTarget, false);
             }
             return;
         }
@@ -244,7 +252,11 @@ public final class MainActivity extends Activity {
                     showError("Der Hefteintrag für das Foto ist nicht mehr vorhanden.");
                     return;
                 }
-                startAppendOcr(uri, appendTarget);
+                if (pendingCloudPhoto) {
+                    showAppendPhotoConsent(uri, appendTarget);
+                } else {
+                    submitPhoto(uri, null, null, appendTarget, false);
+                }
                 return;
             }
             String subject = pendingSubject;
@@ -252,12 +264,20 @@ public final class MainActivity extends Activity {
             if (subject == null || grade == null) {
                 return;
             }
-            startLocalOcr(uri, subject, grade);
+            if (pendingCloudPhoto) {
+                showPhotoConsent(uri, subject, grade);
+            } else {
+                submitPhoto(uri, subject, grade, null, false);
+            }
         }
     }
 
     @Override
     protected void onDestroy() {
+        analyses.stopObserving(analysisObserver);
+        if (analysisDialog != null) {
+            analysisDialog.dismiss();
+        }
         setExerciseBackEnabled(false);
         hideProgress();
         synchronized (retainedQuizState) {
@@ -401,24 +421,233 @@ public final class MainActivity extends Activity {
         noteList.setOrientation(LinearLayout.VERTICAL);
         page.addView(noteList);
         scroll.addView(page);
+        notesScroll = scroll;
+        setScreen(scroll);
+    }
+
+    private void setScreen(ScrollView scroll) {
+        visibleScroll = scroll;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BACKGROUND);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        analysisSummary = button("", Color.WHITE, BLUE);
+        analysisSummary.setMinHeight(dp(48));
+        LinearLayout.LayoutParams footer = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footer.gravity = Gravity.CENTER_HORIZONTAL;
+        footer.bottomMargin = dp(6);
+        root.addView(analysisSummary, footer);
+        analysisSummary.setOnClickListener(view -> showAnalysisTasks());
         if (Build.VERSION.SDK_INT >= 35) {
             getWindow().setDecorFitsSystemWindows(false);
             getWindow().setStatusBarColor(Color.TRANSPARENT);
             getWindow().setNavigationBarColor(Color.TRANSPARENT);
-            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-                page.setPadding(sidePadding, dp(24) + insets.getSystemWindowInsetTop(),
-                        sidePadding, dp(32) + insets.getSystemWindowInsetBottom());
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                root.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
                 return insets;
             });
         }
-        setContentView(scroll);
+        setContentView(root);
+        updateAnalysisSummary();
+    }
+
+    private void refreshAnalysisViews() {
+        String error = analyses.storageError();
+        if (error != null && !error.equals(displayedStorageError)) {
+            toast(error);
+        }
+        displayedStorageError = error;
+        updateAnalysisSummary();
+        if (visibleNotes != noteRepository.snapshot()) {
+            if (visibleScroll == notesScroll) {
+                ScrollView scroll = notesScroll;
+                int y = scroll.getScrollY();
+                renderNotes();
+                scroll.post(() -> scroll.scrollTo(0, y));
+            } else if (retainedQuizState.exerciseScreen == ExerciseScreen.LIST) {
+                Note note = findNote(retainedQuizState.noteId);
+                if (note != null) {
+                    renderExerciseList(note);
+                }
+            }
+        }
+        if (analysisRows != null) {
+            renderAnalysisRows();
+        }
+    }
+
+    private void updateAnalysisSummary() {
+        if (analysisSummary == null) {
+            return;
+        }
+        String summary = AnalysisQueue.summary(analyses.snapshot());
+        analysisSummary.setText(summary);
+        analysisSummary.setVisibility(summary.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void showAnalysisTasks() {
+        analysisRows = new LinearLayout(this);
+        analysisRows.setOrientation(LinearLayout.VERTICAL);
+        analysisRows.setPadding(dp(16), dp(8), dp(16), dp(8));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(analysisRows);
+        analysisDialog = new AlertDialog.Builder(this)
+                .setTitle("Analyseaufträge")
+                .setView(scroll)
+                .setPositiveButton("Schließen", null)
+                .create();
+        analysisDialog.setOnDismissListener(dialog -> {
+            analysisRows = null;
+            analysisDialog = null;
+        });
+        renderAnalysisRows();
+        analysisDialog.show();
+    }
+
+    private void renderAnalysisRows() {
+        analysisRows.removeAllViews();
+        List<AnalysisQueue.Task> tasks = analyses.snapshot();
+        if (tasks.isEmpty()) {
+            analysisRows.addView(text("Keine Analyseaufträge vorhanden.", 14, MUTED, false));
+        }
+        for (int i = tasks.size() - 1; i >= 0; i--) {
+            AnalysisQueue.Task task = tasks.get(i);
+            Note note = findNote(task.noteId);
+            String subject = note == null ? missingAnalysisNote(task) : note.caption;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+            TextView target = text(analysisKind(task.kind) + " · " + subject
+                    + "\n" + analysisStatus(task.status)
+                    + (task.detail.isEmpty() ? "" : " · " + task.detail), 15, TEXT, false);
+            target.setPadding(dp(8), dp(8), dp(8), dp(8));
+            target.setFocusable(true);
+            target.setOnClickListener(view -> openAnalysisNote(task));
+            row.addView(target);
+            if (!task.status.isOpen()) {
+                allowAnalysisSwipe(target, task);
+                Button remove = button("Aus Liste entfernen", BACKGROUND, BLUE);
+                remove.setOnClickListener(view -> analyses.removeFinished(task.id));
+                row.addView(remove);
+            }
+            if (task.status == AnalysisQueue.Status.FAILED
+                    || task.status == AnalysisQueue.Status.INTERRUPTED) {
+                if ((task.kind == AnalysisQueue.Kind.IMPORT && note == null)
+                        || (task.kind == AnalysisQueue.Kind.APPEND && note != null
+                        && !WorksheetAnalyses.MODEL_DOWNLOAD_NEEDED.equals(task.detail))) {
+                    Button retry = button("Foto erneut auswählen", BACKGROUND, BLUE);
+                    retry.setOnClickListener(view -> {
+                        analysisDialog.dismiss();
+                        if (note == null) {
+                            showNoteDetailsDialog(null);
+                        } else {
+                            requestAppendPhoto(note);
+                        }
+                    });
+                    row.addView(retry);
+                }
+                if (note != null && task.kind != AnalysisQueue.Kind.EXERCISES
+                        && WorksheetAnalyses.MODEL_DOWNLOAD_NEEDED.equals(task.detail)) {
+                    Button model = button("Lokale KI laden", BACKGROUND, BLUE);
+                    model.setOnClickListener(view -> confirmLocalModelDownload(
+                            () -> worksheets.extractAfterDownload(note)));
+                    row.addView(model);
+                }
+                Button diagnose = button("Diagnose anzeigen", BACKGROUND, BLUE);
+                diagnose.setOnClickListener(view -> showLogDialog(diagnostics.snapshot()));
+                row.addView(diagnose);
+            }
+            analysisRows.addView(row);
+        }
+    }
+
+    private void allowAnalysisSwipe(TextView target, AnalysisQueue.Task task) {
+        target.setOnTouchListener(new View.OnTouchListener() {
+            private float x;
+            private float y;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        x = event.getX();
+                        y = event.getY();
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (event.getX() - x > dp(12)
+                                && event.getX() - x > Math.abs(event.getY() - y)) {
+                            view.getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (event.getX() - x > dp(72)
+                                && event.getX() - x > Math.abs(event.getY() - y)) {
+                            view.setPressed(false);
+                            view.cancelPendingInputEvents();
+                            analyses.removeFinished(task.id);
+                            return true;
+                        }
+                        break;
+                    default:
+                        break;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void openAnalysisNote(AnalysisQueue.Task task) {
+        Note note = findNote(task.noteId);
+        if (note == null) {
+            toast(missingAnalysisNote(task));
+            return;
+        }
+        analysisDialog.dismiss();
+        clearRetainedQuiz();
+        openSubjectKey = SubjectGroups.keyOf(note.subject);
+        focusedNoteId = note.id;
+        buildScreen();
+        renderNotes();
+    }
+
+    private static String missingAnalysisNote(AnalysisQueue.Task task) {
+        return task.kind == AnalysisQueue.Kind.IMPORT
+                && task.status != AnalysisQueue.Status.SUCCEEDED
+                ? (task.status.isOpen() ? "Hefteintrag noch nicht verfügbar"
+                        : "Kein Hefteintrag verfügbar")
+                : "Hefteintrag nicht mehr verfügbar";
+    }
+
+    private static String analysisKind(AnalysisQueue.Kind kind) {
+        switch (kind) {
+            case IMPORT: return "Fotoimport";
+            case APPEND: return "Weiteres Foto";
+            case REREAD: return "Texterkennung";
+            case EXTRACT: return "Fragenextraktion";
+            case EXERCISES: return "Übungserstellung";
+            default: throw new AssertionError(kind);
+        }
+    }
+
+    private static String analysisStatus(AnalysisQueue.Status status) {
+        switch (status) {
+            case WAITING: return "Wartet";
+            case RUNNING: return "Läuft";
+            case SUCCEEDED: return "Erfolgreich";
+            case FAILED: return "Fehlgeschlagen";
+            case INTERRUPTED: return "Unterbrochen";
+            default: throw new AssertionError(status);
+        }
     }
 
     private String currentSubjectName() {
         if (openSubjectKey == null) {
             return null;
         }
-        for (SubjectGroups.Group group : SubjectGroups.group(notes)) {
+        for (SubjectGroups.Group group : SubjectGroups.group(noteRepository.snapshot())) {
             if (group.key.equals(openSubjectKey)) {
                 return group.displayName;
             }
@@ -482,7 +711,7 @@ public final class MainActivity extends Activity {
         subject.setThreshold(0);
         subject.setAdapter(new ArrayAdapter<>(this,
                 android.R.layout.simple_dropdown_item_1line,
-                SubjectGroups.subjectNames(notes)));
+                SubjectGroups.subjectNames(noteRepository.snapshot())));
         subject.setOnClickListener(view -> subject.showDropDown());
         subject.setOnFocusChangeListener((view, focused) -> {
             if (focused) {
@@ -511,7 +740,8 @@ public final class MainActivity extends Activity {
                         toast("Bitte Fach und Klassenstufe eintragen.");
                         return;
                     }
-                    pendingSubject = SubjectGroups.canonicalSubject(notes, subjectText);
+                    pendingSubject = SubjectGroups.canonicalSubject(
+                            noteRepository.snapshot(), subjectText);
                     pendingGrade = gradeText;
                     pendingAppendNoteId = null;
                     dialog.dismiss();
@@ -521,6 +751,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showPhotoSourceDialog() {
+        pendingCloudPhoto = false;
         new AlertDialog.Builder(this)
                 .setTitle("Foto hinzufügen")
                 .setItems(new String[]{"Galerie", "Kamera"}, (dialog, which) -> {
@@ -531,6 +762,22 @@ public final class MainActivity extends Activity {
                     }
                 })
                 .setNegativeButton("Abbrechen", null)
+                .setNeutralButton("Mit Gemini", (dialog, which) -> {
+                    if (getApiKeyOrPrompt()) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Foto für Gemini auswählen")
+                                .setItems(new String[]{"Galerie", "Kamera"}, (choice, source) -> {
+                                    pendingCloudPhoto = true;
+                                    if (source == 0) {
+                                        openImagePicker();
+                                    } else {
+                                        openCamera();
+                                    }
+                                })
+                                .setNegativeButton("Abbrechen", null)
+                                .show();
+                    }
+                })
                 .show();
     }
 
@@ -599,52 +846,20 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void startLocalOcr(Uri uri, String subject, String grade) {
-        if (!showProgress("Foto wird lokal ausgelesen …")) {
-            clearPendingCameraPhoto(uri);
-            return;
-        }
-        executor.execute(() -> {
-            try {
-                byte[] image = readAndResizeImage(uri);
-                String recognizedText = LocalOcr.recognize(image);
-                if (recognizedText.isEmpty()) {
-                    throw new IllegalStateException("Auf dem Foto wurde kein Text erkannt.");
-                }
-                Note note = createNote(image, subject, grade, recognizedText, "", "");
-                postToScreen(() -> {
-                    hideProgress();
-                    clearPendingCameraPhoto(uri);
-                    renderNotes();
-                    toast("Foto lokal ausgelesen und verschlüsselt gespeichert.");
-                    checkLocalQuestionModel(note);
-                });
-            } catch (Exception exception) {
-                postToScreen(() -> {
-                    hideProgress();
-                    showOcrFailure(uri, subject, grade, exception);
-                });
+    private void submitPhoto(Uri uri, String subject, String grade, Note target, boolean cloud) {
+        try {
+            String apiKey = cloud ? secureStorage.getApiKey() : null;
+            if (cloud && (apiKey == null || apiKey.isEmpty())) {
+                toast("Bitte zuerst in Gemini einen API-Schlüssel hinterlegen.");
+                return;
             }
-        });
-    }
-
-    private void showOcrFailure(Uri uri, String subject, String grade, Exception exception) {
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Foto konnte lokal nicht ausgelesen werden")
-                .setMessage(usefulMessage(exception)
-                        + "\n\nDu kannst ein anderes Foto wählen oder das Foto nach "
-                        + "separater Zustimmung an Google Gemini senden.")
-                .setNegativeButton("Schließen",
-                        (shown, which) -> clearPendingCameraPhoto(uri))
-                .setNeutralButton("Anderes Foto", (shown, which) -> {
-                    clearPendingCameraPhoto(uri);
-                    showPhotoSourceDialog();
-                })
-                .setPositiveButton("Foto mit Gemini auslesen", (shown, which) ->
-                        showPhotoConsent(uri, subject, grade))
-                .create();
-        dialog.setOnCancelListener(ignored -> clearPendingCameraPhoto(uri));
-        dialog.show();
+            PhotoInput input = PhotoInput.open(getContentResolver(), uri);
+            worksheets.submitPhoto(input, subject, grade, target, apiKey);
+        } catch (Exception exception) {
+            showError("Das Foto konnte nicht vorbereitet werden. " + usefulMessage(exception));
+        } finally {
+            clearPendingCameraPhoto(uri);
+        }
     }
 
     private void showPhotoConsent(Uri uri, String subject, String grade) {
@@ -659,7 +874,7 @@ public final class MainActivity extends Activity {
                         (shown, which) -> clearPendingCameraPhoto(uri))
                 .setPositiveButton("Foto senden", (shown, which) -> {
                     if (getApiKeyOrPrompt()) {
-                        startImageAnalysis(uri, subject, grade);
+                        submitPhoto(uri, subject, grade, null, true);
                     } else {
                         clearPendingCameraPhoto(uri);
                     }
@@ -667,55 +882,6 @@ public final class MainActivity extends Activity {
                 .create();
         dialog.setOnCancelListener(ignored -> clearPendingCameraPhoto(uri));
         dialog.show();
-    }
-
-    private void startImageAnalysis(Uri uri, String subject, String grade) {
-        final String apiKey;
-        try {
-            apiKey = secureStorage.getApiKey();
-        } catch (Exception exception) {
-            clearPendingCameraPhoto(uri);
-            showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
-                    + exception.getMessage());
-            return;
-        }
-        if (apiKey == null || apiKey.isEmpty()) {
-            clearPendingCameraPhoto(uri);
-            toast("Bitte zuerst in Gemini einen API-Schlüssel hinterlegen.");
-            return;
-        }
-        if (!showProgress("Foto lesen und Inhalte indizieren …")) {
-            clearPendingCameraPhoto(uri);
-            return;
-        }
-        executor.execute(() -> {
-            diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (neues Foto)");
-            try {
-                byte[] image = readAndResizeImage(uri);
-                JSONObject analysis = GeminiClient.analyze(image, apiKey, subject, grade);
-                String recognizedText = requiredAnalysisText(analysis, "recognizedText");
-                String summary = requiredAnalysisText(analysis, "summary");
-                String keywords = requiredAnalysisText(analysis, "keywords");
-                List<QuizQuestion> quizQuestions = GeminiClient.parseQuizQuestions(analysis);
-                Note note = createNote(image, subject, grade, recognizedText, summary,
-                        keywords, quizQuestions, GeminiClient.analysisCaption(analysis));
-                postToScreen(() -> {
-                    hideProgress();
-                    clearPendingCameraPhoto(uri);
-                    renderNotes();
-                    toast("Analyse und Quiz-Erstellung abgeschlossen.");
-                    checkLocalQuestionModel(note);
-                });
-            } catch (Exception exception) {
-                String entry = logPhotoFailure("Neue Fotoanalyse fehlgeschlagen", exception);
-                postToScreen(() -> {
-                    hideProgress();
-                    clearPendingCameraPhoto(uri);
-                    showPhotoError("Das Foto konnte nicht verarbeitet werden. Deine Auswahl "
-                            + "wurde nicht gespeichert. " + usefulMessage(exception), entry);
-                });
-            }
-        });
     }
 
     private void requestCloudPhotoText(Note note) {
@@ -755,97 +921,7 @@ public final class MainActivity extends Activity {
     }
 
     private void rereadPhoto(Note note, String apiKey) {
-        if (!showProgress(apiKey == null ? "Foto wird lokal erneut ausgelesen …"
-                : "Foto wird an Gemini gesendet …")) {
-            return;
-        }
-        executor.execute(() -> {
-            if (apiKey != null) {
-                diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (gespeichertes Foto)");
-            }
-            try {
-                StringBuilder text = new StringBuilder();
-                int pageCount = note.imageFiles.size();
-                for (int page = 0; page < pageCount; page++) {
-                    byte[] image = readStoredImage(note.imageFiles.get(page));
-                    String pageText = apiKey == null ? LocalOcr.recognize(image)
-                            : GeminiClient.recognizePhotoText(image, apiKey, note.subject,
-                                    note.grade);
-                    if (pageText == null || pageText.trim().isEmpty()) {
-                        throw new IllegalStateException("Auf Foto " + (page + 1) + " von "
-                                + pageCount + " wurde kein Text erkannt.");
-                    }
-                    if (text.length() > 0) {
-                        text.append("\n\n");
-                    }
-                    text.append(pageText.trim());
-                }
-                String recognizedText = text.toString();
-                boolean changed = note.replaceRecognizedTextAndSave(recognizedText, this::saveNotes);
-                postToScreen(() -> {
-                    hideProgress();
-                    renderNotes();
-                    showRecognizedText(note);
-                    toast(changed ? "Erkannter Text wurde aktualisiert."
-                            : "Der erkannte Text ist unverändert.");
-                });
-            } catch (Exception exception) {
-                String entry = apiKey == null ? null
-                        : logPhotoFailure("Analyse eines gespeicherten Fotos fehlgeschlagen",
-                                exception);
-                postToScreen(() -> {
-                    hideProgress();
-                    String message = "Das Foto konnte nicht erneut ausgelesen werden. "
-                            + "Der bisherige Text bleibt erhalten. "
-                            + usefulMessage(exception);
-                    if (entry == null) {
-                        showError(message);
-                    } else {
-                        showPhotoError(message, entry);
-                    }
-                });
-            }
-        });
-    }
-
-    private Note createNote(byte[] image, String subject, String grade,
-                            String recognizedText, String summary, String keywords)
-            throws Exception {
-        return createNote(image, subject, grade, recognizedText, summary, keywords,
-                new ArrayList<>(), "");
-    }
-
-    private Note createNote(byte[] image, String subject, String grade,
-                            String recognizedText, String summary, String keywords,
-                            List<QuizQuestion> quizQuestions, String suggestedCaption)
-            throws Exception {
-        String id = UUID.randomUUID().toString();
-        String imageFile = id + ".enc";
-        File imageDirectory = new File(getFilesDir(), "notes");
-        File encryptedImage = new File(imageDirectory, imageFile);
-        writeEncrypted(encryptedImage, image);
-        long createdAt = System.currentTimeMillis();
-        String caption = Note.shortenCaption(suggestedCaption);
-        if (caption.isEmpty()) {
-            caption = Note.defaultCaption(subject, createdAt, summary);
-        }
-        Note note = new Note(id, subject, grade, createdAt,
-                Collections.singletonList(imageFile), recognizedText, summary, keywords,
-                new ArrayList<>(), new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "",
-                quizQuestions, caption, false);
-        notes.add(0, note);
-        try {
-            saveNotes();
-        } catch (Exception exception) {
-            notes.remove(note);
-            if (encryptedImage.exists() && !encryptedImage.delete()) {
-                exception.addSuppressed(new IllegalStateException(
-                        "Das verschlüsselte Foto konnte nach einem Speicherfehler "
-                                + "nicht entfernt werden."));
-            }
-            throw exception;
-        }
-        return note;
+        worksheets.reread(note, apiKey);
     }
 
     private boolean getApiKeyOrPrompt() {
@@ -948,10 +1024,10 @@ public final class MainActivity extends Activity {
             showExerciseModeDialog(note, QuestionModelStatus.UNAVAILABLE, null);
             return;
         }
-        checkLocalModel((status, error) -> {
-            hideProgress();
+        QuestionExtraction.checkStatus(executor, (status, error) -> postToScreen(() -> {
+            localQuestionModelStatus = error == null ? status : null;
             showExerciseModeDialog(note, status, error);
-        });
+        }));
     }
 
     private void showExerciseModeDialog(Note note, QuestionModelStatus status, Exception error) {
@@ -1072,82 +1148,17 @@ public final class MainActivity extends Activity {
                         + "gesendet. "
                         + "Das Foto wird nicht übertragen.")
                 .setNegativeButton("Abbrechen", null)
-                .setPositiveButton("Aufgaben erstellen", (dialog, which) -> {
-                    if (!showProgress("Übungsaufgaben werden erstellt …")) {
-                        return;
-                    }
-                    executor.execute(() -> {
-                        try {
-                            List<QuizQuestion> result =
-                                    GeminiClient.generateExercises(note, settings, apiKey);
-                            saveGeneratedExercises(note, settings, result);
-                        } catch (Exception exception) {
-                            postToScreen(() -> {
-                                hideProgress();
-                                showError("Übungsaufgaben konnten nicht erstellt werden. "
-                                        + usefulMessage(exception));
-                            });
-                        }
-                    });
-                })
+                .setPositiveButton("Aufgaben erstellen", (dialog, which) ->
+                        worksheets.exercises(note, settings, apiKey, false))
                 .show();
     }
 
     private void startLocalExerciseGeneration(Note note, ExerciseGeneration.Settings settings) {
-        Runnable generate = () -> generateLocalExercises(note, settings);
-        checkLocalModel((status, error) -> {
-            if (error != null) {
-                showLocalModelStatusError(error);
-                return;
-            }
-            if (status == QuestionModelStatus.AVAILABLE) {
-                generate.run();
-                return;
-            }
-            hideProgress();
-            if (status == QuestionModelStatus.DOWNLOADABLE) {
-                confirmLocalModelDownload(generate);
-            } else {
-                renderNotes();
-                showError(localQuestionModelReadiness());
-            }
-        });
-    }
-
-    private void generateLocalExercises(Note note, ExerciseGeneration.Settings settings) {
-        progressDialog.setMessage("Übungsaufgaben werden lokal erstellt …");
-        QuestionExtraction.generateExercises(note, settings, executor,
-                (result, error) -> {
-                    try {
-                        if (error != null) {
-                            throw error;
-                        }
-                        saveGeneratedExercises(note, settings, result);
-                    } catch (Exception exception) {
-                        postToScreen(() -> {
-                            hideProgress();
-                            showError("Übungsaufgaben konnten nicht lokal erstellt werden. "
-                                    + usefulMessage(exception));
-                        });
-                    }
-                });
-    }
-
-    private void saveGeneratedExercises(Note note, ExerciseGeneration.Settings settings,
-                                        List<QuizQuestion> questions)
-            throws Exception {
-        note.addExerciseAndSave(new Note.Exercise(
-                settings.label(), questions, System.currentTimeMillis()), this::saveNotes);
-        postToScreen(() -> {
-            hideProgress();
-            if (retainedQuizState.exerciseScreen == ExerciseScreen.LIST
-                    && note.id.equals(retainedQuizState.noteId)) {
-                showExerciseList(note);
-            } else {
-                renderNotes();
-            }
-            toast("Übungsaufgaben wurden erstellt.");
-        });
+        if (localQuestionModelStatus == QuestionModelStatus.DOWNLOADABLE) {
+            confirmLocalModelDownload(() -> worksheets.exercises(note, settings, null, true));
+        } else {
+            worksheets.exercises(note, settings, null, false);
+        }
     }
 
     private void startQuiz(Note note) {
@@ -1218,7 +1229,7 @@ public final class MainActivity extends Activity {
             return;
         }
         Note note = null;
-        for (Note candidate : notes) {
+        for (Note candidate : noteRepository.snapshot()) {
             if (candidate.id.equals(noteId)) {
                 note = candidate;
                 break;
@@ -1550,6 +1561,8 @@ public final class MainActivity extends Activity {
             return;
         }
         noteList.removeAllViews();
+        List<Note> notes = noteRepository.snapshot();
+        visibleNotes = notes;
         if (notes.isEmpty()) {
             openSubjectKey = null;
             setExerciseBackEnabled(false);
@@ -1707,6 +1720,19 @@ public final class MainActivity extends Activity {
         groupsParams.topMargin = dp(14);
         card.addView(groups, groupsParams);
         groups.setOnClickListener(view -> showExerciseList(note));
+        if (note.id.equals(focusedNoteId)) {
+            focusedNoteId = null;
+            ScrollView scroll = notesScroll;
+            card.post(() -> {
+                if (card.isAttachedToWindow() && visibleScroll == scroll) {
+                    Rect bounds = new Rect();
+                    card.getDrawingRect(bounds);
+                    scroll.offsetDescendantRectToMyCoords(card, bounds);
+                    scroll.scrollTo(0, bounds.top);
+                    card.announceForAccessibility(note.caption);
+                }
+            });
+        }
     }
 
     private View notePhoto(String imageFile, int position, int count) {
@@ -1730,7 +1756,7 @@ public final class MainActivity extends Activity {
     }
 
     private Note findNote(String id) {
-        for (Note note : notes) {
+        for (Note note : noteRepository.snapshot()) {
             if (note.id.equals(id)) {
                 return note;
             }
@@ -1754,14 +1780,7 @@ public final class MainActivity extends Activity {
         heading.setPadding(0, dp(20), 0, dp(16));
         page.addView(heading);
         scroll.addView(page);
-        if (Build.VERSION.SDK_INT >= 35) {
-            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-                page.setPadding(padding, dp(24) + insets.getSystemWindowInsetTop(),
-                        padding, dp(32) + insets.getSystemWindowInsetBottom());
-                return insets;
-            });
-        }
-        setContentView(scroll);
+        setScreen(scroll);
         setExerciseBackEnabled(true);
         return page;
     }
@@ -1776,6 +1795,7 @@ public final class MainActivity extends Activity {
     }
 
     private void renderExerciseList(Note note) {
+        visibleNotes = noteRepository.snapshot();
         LinearLayout page = exercisePage("Übungsgruppen · " + note.subject, () -> {
             clearRetainedQuiz();
             buildScreen();
@@ -2120,52 +2140,6 @@ public final class MainActivity extends Activity {
         return null;
     }
 
-    private void checkLocalQuestionModel(Note note) {
-        checkLocalQuestionModel(note, false);
-    }
-
-    // regenerateCaption: the text changed after the initial analysis (photo appended), so an
-    // unedited caption is regenerated locally even if it came from Gemini.
-    private void checkLocalQuestionModel(Note note, boolean regenerateCaption) {
-        if (!QuestionExtraction.supportsLocalModel()
-                || note.hasCompletedQuestionExtraction()) {
-            return;
-        }
-        checkLocalModel((status, error) -> {
-            if (error != null) {
-                showLocalModelStatusError(error);
-                return;
-            }
-            if (status == QuestionModelStatus.AVAILABLE) {
-                startLocalQuestionExtraction(note, regenerateCaption);
-                return;
-            }
-            hideProgress();
-            renderNotes();
-            if (status == QuestionModelStatus.DOWNLOADABLE) {
-                confirmLocalModelDownload(
-                        () -> startLocalQuestionExtraction(note, regenerateCaption));
-            }
-        });
-    }
-
-    private void showLocalModelStatusError(Exception error) {
-        hideProgress();
-        renderNotes();
-        showError("Der Status der lokalen KI konnte nicht geprüft werden. "
-                + usefulMessage(error));
-    }
-
-    private void checkLocalModel(QuestionExtractionCallbacks.Status callback) {
-        if (!showProgress("Lokale KI wird geprüft …")) {
-            return;
-        }
-        QuestionExtraction.checkStatus(executor, (status, error) -> postToScreen(() -> {
-            localQuestionModelStatus = error == null ? status : null;
-            callback.onResult(localQuestionModelStatus, error);
-        }));
-    }
-
     private void confirmLocalModelDownload(Runnable onReady) {
         new AlertDialog.Builder(this)
                 .setTitle("Lokale KI laden?")
@@ -2173,121 +2147,8 @@ public final class MainActivity extends Activity {
                         + "Gerät geladen. Dafür werden keine Fotos oder "
                         + "Hefteinträge übertragen.")
                 .setNegativeButton("Abbrechen", null)
-                .setPositiveButton("Modell laden",
-                        (dialog, which) -> downloadLocalModel(onReady))
+                .setPositiveButton("Modell laden", (dialog, which) -> onReady.run())
                 .show();
-    }
-
-    private void downloadLocalModel(Runnable onReady) {
-        if (!showProgress("Lokales KI-Modell wird geladen …")) {
-            return;
-        }
-        localQuestionModelStatus = QuestionModelStatus.DOWNLOADING;
-        QuestionExtraction.download(executor, error -> postToScreen(() -> {
-            if (error == null) {
-                localQuestionModelStatus = QuestionModelStatus.AVAILABLE;
-                onReady.run();
-                return;
-            }
-            localQuestionModelStatus = null;
-            hideProgress();
-            renderNotes();
-            showError("Das lokale KI-Modell konnte nicht geladen werden. "
-                    + usefulMessage(error));
-        }));
-    }
-
-    private void startLocalQuestionExtraction(Note note, boolean regenerateCaption) {
-        progressDialog.setMessage("Fragen werden lokal erkannt …");
-        QuestionExtraction.extract(note.recognizedText, executor, (questions, error) -> {
-            if (error != null) {
-                persistQuestionStatus(note, Note.QUESTION_STATUS_ERROR);
-                suggestLocalCaption(note, regenerateCaption, () -> {
-                    hideProgress();
-                    renderNotes();
-                    showError("Fragen konnten lokal nicht extrahiert werden. "
-                            + usefulMessage(error));
-                });
-                return;
-            }
-            try {
-                saveQuestionResults(note, questions, "local");
-            } catch (Exception exception) {
-                postToScreen(() -> {
-                    hideProgress();
-                    showError("Die Fragen konnten nicht verschlüsselt gespeichert werden. "
-                            + usefulMessage(exception));
-                });
-                return;
-            }
-            suggestLocalCaption(note, regenerateCaption, () -> {
-                hideProgress();
-                renderNotes();
-                toast(questions.isEmpty()
-                        ? "Keine Fragen oder Arbeitsaufträge gefunden."
-                        : questions.size() + " Fragen oder Arbeitsaufträge lokal erkannt.");
-            });
-        });
-    }
-
-    // Runs on a background thread; manual captions are always kept. The initial Gemini caption
-    // (entry with a summary) is kept unless the text changed afterwards (regenerateCaption).
-    private void suggestLocalCaption(Note note, boolean regenerateCaption,
-                                     Runnable onScreenDone) {
-        if (note.captionEdited || (!regenerateCaption && !note.summary.isEmpty())) {
-            postToScreen(onScreenDone);
-            return;
-        }
-        postToScreen(() -> {
-            if (progressDialog != null) {
-                progressDialog.setMessage("Titel wird lokal erstellt …");
-            }
-        });
-        QuestionExtraction.suggestCaption(note.recognizedText, executor, (caption, error) -> {
-            if (error == null) {
-                try {
-                    note.applySuggestedCaptionAndSave(caption, this::saveNotes);
-                } catch (Exception exception) {
-                    diagnostics.recordEvent("Lokaler Titel konnte nicht gespeichert werden");
-                }
-            }
-            postToScreen(onScreenDone);
-        });
-    }
-
-    private void saveQuestionResults(Note note, List<Note.Question> questions, String source)
-            throws Exception {
-        List<Note.Question> previousQuestions = new ArrayList<>(note.questions);
-        String previousStatus = note.questionExtractionStatus;
-        String previousSource = note.questionExtractionSource;
-        note.questions.clear();
-        note.questions.addAll(questions);
-        note.questionExtractionStatus = Note.QUESTION_STATUS_COMPLETE;
-        note.questionExtractionSource = source;
-        try {
-            saveNotes();
-        } catch (Exception exception) {
-            note.questions.clear();
-            note.questions.addAll(previousQuestions);
-            note.questionExtractionStatus = previousStatus;
-            note.questionExtractionSource = previousSource;
-            throw exception;
-        }
-    }
-
-    private void persistQuestionStatus(Note note, String status) {
-        if (note.hasCompletedQuestionExtraction()) {
-            return;
-        }
-        String previousStatus = note.questionExtractionStatus;
-        note.questionExtractionStatus = status;
-        try {
-            saveNotes();
-        } catch (Exception exception) {
-            note.questionExtractionStatus = previousStatus;
-            postToScreen(() -> showError("Der Status der Fragenextraktion konnte nicht "
-                    + "gespeichert werden. " + usefulMessage(exception)));
-        }
     }
 
     private void showCaptionDialog(Note note) {
@@ -2324,7 +2185,8 @@ public final class MainActivity extends Activity {
         }
         executor.execute(() -> {
             try {
-                note.renameAndSave(caption, this::saveNotes);
+                noteRepository.update(note.id, null, null,
+                        target -> target.renameAndSave(caption, () -> {}));
                 postToScreen(() -> {
                     hideProgress();
                     renderNotes();
@@ -2349,89 +2211,6 @@ public final class MainActivity extends Activity {
         showPhotoSourceDialog();
     }
 
-    private void startAppendOcr(Uri uri, Note note) {
-        if (!showProgress("Foto wird lokal ausgelesen …")) {
-            clearPendingCameraPhoto(uri);
-            return;
-        }
-        executor.execute(() -> {
-            byte[] image;
-            String recognizedText;
-            try {
-                image = readAndResizeImage(uri);
-                recognizedText = LocalOcr.recognize(image);
-                if (recognizedText.trim().isEmpty()) {
-                    throw new IllegalStateException("Auf dem Foto wurde kein Text erkannt.");
-                }
-            } catch (Exception exception) {
-                postToScreen(() -> {
-                    hideProgress();
-                    showAppendOcrFailure(uri, note, exception);
-                });
-                return;
-            }
-            finishAppendPhoto(uri, note, image, recognizedText);
-        });
-    }
-
-    // Runs on the executor; persists the photo and restarts the local analysis on success.
-    private void finishAppendPhoto(Uri uri, Note note, byte[] image, String recognizedText) {
-        try {
-            appendPhoto(note, image, recognizedText);
-        } catch (Exception exception) {
-            postToScreen(() -> {
-                hideProgress();
-                clearPendingCameraPhoto(uri);
-                showError("Das Foto konnte nicht hinzugefügt werden. Der Hefteintrag "
-                        + "bleibt unverändert. " + usefulMessage(exception));
-            });
-            return;
-        }
-        postToScreen(() -> {
-            hideProgress();
-            clearPendingCameraPhoto(uri);
-            renderNotes();
-            toast("Foto hinzugefügt. Die Analyse wird erneut gestartet.");
-            checkLocalQuestionModel(note, true);
-        });
-    }
-
-    private void appendPhoto(Note note, byte[] image, String recognizedText) throws Exception {
-        String imageFile = UUID.randomUUID() + ".enc";
-        File encryptedImage = new File(new File(getFilesDir(), "notes"), imageFile);
-        writeEncrypted(encryptedImage, image);
-        try {
-            note.appendPhotoAndSave(imageFile, recognizedText, this::saveNotes);
-        } catch (Exception exception) {
-            if (encryptedImage.exists() && !encryptedImage.delete()) {
-                exception.addSuppressed(new IllegalStateException(
-                        "Das verschlüsselte Foto konnte nach einem Speicherfehler "
-                                + "nicht entfernt werden."));
-            }
-            throw exception;
-        }
-    }
-
-    private void showAppendOcrFailure(Uri uri, Note note, Exception exception) {
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Foto konnte lokal nicht ausgelesen werden")
-                .setMessage(usefulMessage(exception)
-                        + "\n\nDu kannst ein anderes Foto wählen oder das Foto nach "
-                        + "separater Zustimmung an Google Gemini senden. Der Hefteintrag "
-                        + "bleibt bis dahin unverändert.")
-                .setNegativeButton("Schließen",
-                        (shown, which) -> clearPendingCameraPhoto(uri))
-                .setNeutralButton("Anderes Foto", (shown, which) -> {
-                    clearPendingCameraPhoto(uri);
-                    requestAppendPhoto(note);
-                })
-                .setPositiveButton("Foto mit Gemini auslesen", (shown, which) ->
-                        showAppendPhotoConsent(uri, note))
-                .create();
-        dialog.setOnCancelListener(ignored -> clearPendingCameraPhoto(uri));
-        dialog.show();
-    }
-
     private void showAppendPhotoConsent(Uri uri, Note note) {
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Foto an Google Gemini senden?")
@@ -2442,7 +2221,7 @@ public final class MainActivity extends Activity {
                         (shown, which) -> clearPendingCameraPhoto(uri))
                 .setPositiveButton("Foto senden", (shown, which) -> {
                     if (getApiKeyOrPrompt()) {
-                        startAppendGemini(uri, note);
+                        submitPhoto(uri, null, null, note, true);
                     } else {
                         clearPendingCameraPhoto(uri);
                     }
@@ -2450,48 +2229,6 @@ public final class MainActivity extends Activity {
                 .create();
         dialog.setOnCancelListener(ignored -> clearPendingCameraPhoto(uri));
         dialog.show();
-    }
-
-    private void startAppendGemini(Uri uri, Note note) {
-        final String apiKey;
-        try {
-            apiKey = secureStorage.getApiKey();
-        } catch (Exception exception) {
-            clearPendingCameraPhoto(uri);
-            showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
-                    + usefulMessage(exception));
-            return;
-        }
-        if (apiKey == null || apiKey.isEmpty()) {
-            clearPendingCameraPhoto(uri);
-            toast("Bitte zuerst in Gemini einen API-Schlüssel hinterlegen.");
-            return;
-        }
-        if (!showProgress("Foto wird an Gemini gesendet …")) {
-            clearPendingCameraPhoto(uri);
-            return;
-        }
-        executor.execute(() -> {
-            diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (Foto hinzufügen)");
-            byte[] image;
-            String recognizedText;
-            try {
-                image = readAndResizeImage(uri);
-                recognizedText = GeminiClient.recognizePhotoText(image, apiKey, note.subject,
-                        note.grade);
-            } catch (Exception exception) {
-                String entry = logPhotoFailure("Hinzugefügtes Foto konnte nicht analysiert "
-                        + "werden", exception);
-                postToScreen(() -> {
-                    hideProgress();
-                    clearPendingCameraPhoto(uri);
-                    showPhotoError("Das Foto konnte nicht verarbeitet werden. Der Hefteintrag "
-                            + "bleibt unverändert. " + usefulMessage(exception), entry);
-                });
-                return;
-            }
-            finishAppendPhoto(uri, note, image, recognizedText);
-        });
     }
 
     private void confirmDelete(Note note) {
@@ -2514,16 +2251,10 @@ public final class MainActivity extends Activity {
             return;
         }
         executor.execute(() -> {
-            int position = notes.indexOf(note);
-            if (position < 0) {
-                postToScreen(this::hideProgress);
-                return;
-            }
-            notes.remove(position);
+            Note removed;
             try {
-                saveNotes();
+                removed = noteRepository.remove(note.id);
             } catch (Exception exception) {
-                notes.add(position, note);
                 postToScreen(() -> {
                     hideProgress();
                     showError("Hefteintrag konnte nicht zuverlässig gelöscht werden. "
@@ -2532,7 +2263,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             boolean removedAll = true;
-            for (String imageFile : note.imageFiles) {
+            for (String imageFile : removed.imageFiles) {
                 File image = new File(new File(getFilesDir(), "notes"), imageFile);
                 if (image.exists() && !image.delete()) {
                     removedAll = false;
@@ -2550,83 +2281,6 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private byte[] readAndResizeImage(Uri uri) throws Exception {
-        BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        try (InputStream input = getContentResolver().openInputStream(uri)) {
-            if (input == null) {
-                throw new IllegalStateException("Das Foto kann nicht geöffnet werden.");
-            }
-            BitmapFactory.decodeStream(input, null, bounds);
-        }
-        if (bounds.outWidth < 1 || bounds.outHeight < 1
-                || (long) bounds.outWidth * bounds.outHeight > 200_000_000L) {
-            throw new IllegalArgumentException("Dieses Foto ist beschädigt oder zu groß.");
-        }
-        int rotationDegrees;
-        boolean flipped;
-        try (InputStream input = getContentResolver().openInputStream(uri)) {
-            if (input == null) {
-                throw new IllegalStateException("Die Fotoausrichtung konnte nicht gelesen werden.");
-            }
-            ExifInterface exif = new ExifInterface(input);
-            rotationDegrees = exif.getRotationDegrees();
-            flipped = exif.isFlipped();
-        }
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inSampleSize = 1;
-        while (bounds.outWidth / options.inSampleSize > 1440
-                || bounds.outHeight / options.inSampleSize > 1440) {
-            options.inSampleSize *= 2;
-        }
-        Bitmap bitmap;
-        try (InputStream input = getContentResolver().openInputStream(uri)) {
-            if (input == null) {
-                throw new IllegalStateException("Das Foto kann nicht erneut geöffnet werden.");
-            }
-            bitmap = BitmapFactory.decodeStream(input, null, options);
-        }
-        if (bitmap == null) {
-            throw new IllegalArgumentException("Dieses Fotoformat kann nicht gelesen werden.");
-        }
-        try {
-            if (flipped || rotationDegrees != 0) {
-                Matrix orientation = new Matrix();
-                if (flipped) {
-                    orientation.setScale(-1, 1);
-                }
-                orientation.postRotate(rotationDegrees);
-                Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(),
-                        bitmap.getHeight(), orientation, true);
-                if (rotated != bitmap) {
-                    bitmap.recycle();
-                    bitmap = rotated;
-                }
-            }
-            int maxDimension = Math.max(bitmap.getWidth(), bitmap.getHeight());
-            if (maxDimension > 1440) {
-                float scale = 1440f / maxDimension;
-                int width = Math.max(1, Math.round(bitmap.getWidth() * scale));
-                int height = Math.max(1, Math.round(bitmap.getHeight() * scale));
-                Bitmap resized = Bitmap.createScaledBitmap(bitmap, width, height, true);
-                if (resized != bitmap) {
-                    bitmap.recycle();
-                    bitmap = resized;
-                }
-            }
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output);
-            byte[] bytes = output.toByteArray();
-            if (bytes.length > 4_000_000) {
-                throw new IllegalArgumentException("Das Foto ist auch nach der Verkleinerung "
-                        + "zu groß. Bitte ein kleineres Foto auswählen.");
-            }
-            return bytes;
-        } finally {
-            bitmap.recycle();
-        }
-    }
-
     private Bitmap readStoredThumbnail(String imageFile) throws Exception {
         byte[] jpeg = readStoredImage(imageFile);
         BitmapFactory.Options options = new BitmapFactory.Options();
@@ -2640,86 +2294,7 @@ public final class MainActivity extends Activity {
 
     private byte[] readStoredImage(String imageFile) throws Exception {
         File file = new File(new File(getFilesDir(), "notes"), imageFile);
-        byte[] encrypted;
-        try (InputStream input = new AtomicFile(file).openRead()) {
-            encrypted = readLocalFile(input);
-        }
-        return secureStorage.decryptContent(encrypted);
-    }
-
-    private void loadNotes() throws Exception {
-        if (!notesFile.exists()) {
-            return;
-        }
-        byte[] encrypted;
-        try (InputStream input = new AtomicFile(notesFile).openRead()) {
-            encrypted = readLocalFile(input);
-        }
-        byte[] plaintext = secureStorage.decryptContent(encrypted);
-        JSONObject document = new JSONObject(new String(plaintext, StandardCharsets.UTF_8));
-        JSONArray entries = document.getJSONArray("notes");
-        List<Note> loaded = new ArrayList<>();
-        for (int i = 0; i < entries.length(); i++) {
-            loaded.add(Note.fromJson(entries.getJSONObject(i)));
-        }
-        notes.clear();
-        notes.addAll(loaded);
-    }
-
-    private void saveNotes() throws Exception {
-        JSONArray entries = new JSONArray();
-        for (Note note : notes) {
-            entries.put(note.toJson());
-        }
-        byte[] plaintext = new JSONObject()
-                .put("version", 1)
-                .put("notes", entries)
-                .toString()
-                .getBytes(StandardCharsets.UTF_8);
-        writeEncrypted(notesFile, plaintext);
-    }
-
-    private void writeEncrypted(File destination, byte[] plaintext) throws Exception {
-        byte[] encrypted = secureStorage.encryptContent(plaintext);
-        AtomicFile atomicFile = new AtomicFile(destination);
-        FileOutputStream output = atomicFile.startWrite();
-        try {
-            output.write(encrypted);
-            atomicFile.finishWrite(output);
-        } catch (Exception exception) {
-            atomicFile.failWrite(output);
-            throw exception;
-        }
-    }
-
-    private byte[] readLocalFile(InputStream input) throws Exception {
-        try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[8192];
-            int offset = 0;
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                offset += count;
-                if (offset > 8_000_000) {
-                    throw new IllegalStateException("Die lokal gespeicherte Datei ist "
-                            + "zu groß oder beschädigt.");
-                }
-                output.write(buffer, 0, count);
-            }
-            if (offset == 0) {
-                throw new IllegalStateException("Die lokal gespeicherte Datei ist beschädigt.");
-            }
-            return output.toByteArray();
-        }
-    }
-
-    private static String requiredAnalysisText(JSONObject analysis, String name)
-            throws Exception {
-        String value = analysis.optString(name, "").trim();
-        if (value.isEmpty()) {
-            throw new IllegalStateException("Gemini hat das Feld „" + name
-                    + "“ nicht ausgefüllt. Das Foto wurde nicht gespeichert.");
-        }
-        return value;
+        return new EncryptedFile(file, secureStorage).read();
     }
 
     private void showContentDialog(String title, String content) {
@@ -2837,21 +2412,6 @@ public final class MainActivity extends Activity {
             return "Bitte prüfe deine Verbindung und den Gemini-API-Schlüssel.";
         }
         return message.length() > 400 ? message.substring(0, 400) + "…" : message;
-    }
-
-    private static String logPhotoFailure(String operation, Throwable failure) {
-        String entry = diagnostics.recordFailure(operation, failure);
-        Log.e(AppDiagnostics.TAG, entry);
-        return entry;
-    }
-
-    private void showPhotoError(String message, String entry) {
-        new AlertDialog.Builder(this)
-                .setTitle("Schulbuddy")
-                .setMessage(message)
-                .setNeutralButton("Diagnose anzeigen", (dialog, which) -> showLogDialog(entry))
-                .setPositiveButton("OK", null)
-                .show();
     }
 
     private TextView clickableText(String value, View.OnClickListener onClick) {

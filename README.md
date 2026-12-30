@@ -12,7 +12,10 @@ Erstellen eigener Übungsaufgaben aus dem erkannten Lernstoff.
 - Extrahierte Fragen getrennt von neu generierten Übungsaufgaben speichern.
 - Fragen auf Wunsch mit Gemini in der Cloud erkennen; dabei wird der erkannte Text nur nach ausdrücklicher Zustimmung übertragen.
 - Fotos nur nach gesonderter Zustimmung für Texterkennung, Zusammenfassung, Stichwörter und passende Quizfragen an Gemini übertragen.
-- Unter **⋮ → Logs anzeigen** lassen sich die letzten zehn Diagnoseeinträge der Gemini-Fotoanalyse ansehen und kopieren, auch nach einem App-Neustart. Die App speichert Start- und Fehlereinträge lokal, ohne Fotos, Lerntexte oder API-Schlüssel. Der Fehlerdialog öffnet den zugehörigen Eintrag auch direkt.
+- Fotoanalyse, erneutes Auslesen und zusätzliche Übungserstellung laufen im Hintergrund. Das Overlay am unteren Bildschirmrand zählt offene und erledigte Analysen. Antippen öffnet die Auftragsliste; ein Tipp auf einen Auftrag springt zur zugehörigen Hefteintragskarte. Rechtswischen oder **Aus Liste entfernen** löscht einen erledigten Auftrag aus der Liste, nicht das Arbeitsblatt.
+- Die Auftragsliste bleibt nach einem Neustart erhalten. Nicht abgeschlossene Aufträge werden als unterbrochen angezeigt und nicht automatisch erneut gestartet. Ein nicht gespeichertes Foto aus einem fehlgeschlagenen Import muss für einen weiteren Versuch erneut ausgewählt werden.
+- Gemini-Hintergrundaufträge haben fünf Minuten Antwort-Timeout. Freitextbewertungen im Quiz sind davon ausgenommen.
+- Unter **⋮ → Logs anzeigen** oder über **Diagnose anzeigen** an einem fehlgeschlagenen Auftrag lassen sich die letzten zehn Diagnoseeinträge der Gemini-Fotoanalyse ansehen und kopieren. Die App speichert diese lokal, ohne Fotos, Lerntexte oder API-Schlüssel.
 - Unter „Erkannten Text anzeigen“ die gespeicherten Fotos erneut lokal oder nach Zustimmung mit Gemini auslesen. Bei geändertem Text entfallen veraltete Analyseergebnisse; Übungsgruppen bleiben erhalten. Der Dialog zeigt auch die extrahierten Fragen und Arbeitsaufträge mit ihren Quellen.
 - Jede Hefteintragskarte trägt eine Bezeichnung, die aus der Analyse vorbelegt wird (Gemini, sonst lokale KI, sonst Fach und Datum) und sich über den Stift neben dem Titel ändern lässt. Eine selbst vergebene Bezeichnung wird nicht mehr automatisch überschrieben.
 - Über das Plus-Symbol einer Karte weitere Fotos aus Galerie oder Kamera zum Hefteintrag hinzufügen. Das neue Foto wird lokal ausgelesen (Gemini nur nach Zustimmung), danach starten Fragenextraktion und Bezeichnungsvorschlag automatisch erneut. Das Papierkorb-Symbol löscht den Hefteintrag samt aller Fotos.
@@ -121,7 +124,7 @@ Hefteinträge oder Fotos.
 Beim erneuten lokalen Auslesen wird nur die gespeicherte Fotodatei auf dem Gerät verarbeitet.
 Erneutes Auslesen mit Gemini sendet erst nach ausdrücklicher Bestätigung das Foto, Fach
 und Klassenstufe zur reinen Texterkennung. Schlägt die lokale Texterkennung beim ersten
-Import fehl, kann Gemini nach gesonderter Bestätigung zusätzlich Zusammenfassung,
+Import fehl, kann nach erneuter Bildauswahl und gesonderter Bestätigung Gemini zusätzlich Zusammenfassung,
 Stichwörter und Quizfragen erstellen. Gemini-Übungserstellung überträgt erst nach
 Bestätigung den erkannten Text, Fach, Klassenstufe sowie die gewählte Anzahl an Fragen und
 Antwortoptionen je Frage, aber kein Foto.
