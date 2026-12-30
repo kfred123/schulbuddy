@@ -85,6 +85,15 @@ final class QuizSession {
         return questions.size();
     }
 
+    boolean hasFreeTextQuestions() {
+        for (QuizQuestion question : questions) {
+            if (question.type == QuizQuestion.Type.FREE_TEXT) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     boolean isComplete() {
         return currentIndex >= questions.size();
     }

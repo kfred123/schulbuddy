@@ -36,6 +36,7 @@ import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
@@ -967,50 +968,88 @@ public final class MainActivity extends Activity {
                 .setTitle("Übungsaufgaben erstellen")
                 .setMessage(message)
                 .setNegativeButton("Abbrechen", null)
-                .setNeutralButton("Lokal", (ignored, which) -> enterExercisePrompt(note, true))
-                .setPositiveButton("Mit Gemini", (ignored, which) -> enterExercisePrompt(note, false))
+                .setNeutralButton("Lokal", (ignored, which) -> showExerciseSettings(note, true))
+                .setPositiveButton("Mit Gemini", (ignored, which) -> showExerciseSettings(note, false))
                 .show();
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(
                 status == QuestionModelStatus.AVAILABLE
                         || status == QuestionModelStatus.DOWNLOADABLE);
     }
 
-    private void enterExercisePrompt(Note note, boolean local) {
-        EditText promptInput = editField(
-                "z. B. Erstelle mir 5 Multiple-Choice-Fragen zum Thema …");
-        promptInput.setMinLines(3);
-        promptInput.setMaxLines(5);
-        promptInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+    private void showExerciseSettings(Note note, boolean local) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(24), dp(12), dp(24), dp(8));
+
+        String questionRange = ExerciseGeneration.Settings.MIN_QUESTIONS + " bis "
+                + ExerciseGeneration.Settings.MAX_QUESTIONS;
+        TextView questionLabel = text("Anzahl der Fragen (" + questionRange + ")", 16, TEXT, false);
+        EditText questions = editField(null);
+        questions.setId(View.generateViewId());
+        questions.setSingleLine(true);
+        questions.setInputType(InputType.TYPE_CLASS_NUMBER);
+        questions.setText(String.valueOf(ExerciseGeneration.Settings.DEFAULT_QUESTIONS));
+        questions.setSelectAllOnFocus(true);
+        questionLabel.setLabelFor(questions.getId());
+        form.addView(questionLabel);
+        form.addView(questions);
+
+        int minOptions = ExerciseGeneration.Settings.MIN_OPTIONS;
+        int defaultOptions = ExerciseGeneration.Settings.DEFAULT_OPTIONS;
+        String optionLabel = "Antwortoptionen je Frage: ";
+        TextView optionValue = text(optionLabel + defaultOptions, 16, TEXT, false);
+        optionValue.setPadding(0, dp(12), 0, 0);
+        SeekBar options = new SeekBar(this);
+        options.setId(View.generateViewId());
+        optionValue.setLabelFor(options.getId());
+        options.setMax(ExerciseGeneration.Settings.MAX_OPTIONS - minOptions);
+        options.setProgress(defaultOptions - minOptions);
+        options.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                optionValue.setText(optionLabel + (minOptions + progress));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        form.addView(optionValue);
+        form.addView(options);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Übungsaufgaben · " + note.subject)
-                .setMessage(local ? "Beschreibe deine gewünschten Aufgaben. Deine Eingabe "
-                        + "und dein Hefteintrag werden lokal verarbeitet."
-                        : "Beschreibe deine gewünschten Aufgaben. Die Übertragung an "
-                                + "Google Gemini erfolgt erst nach deiner Bestätigung.")
-                .setView(promptInput)
+                .setView(scroll)
                 .setNegativeButton("Abbrechen", null)
                 .setPositiveButton("Aufgaben erstellen", null)
                 .create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
-                    String prompt = promptInput.getText().toString().trim();
-                    if (prompt.isEmpty()) {
-                        toast("Bitte beschreiben, welche Aufgaben du möchtest.");
+                    ExerciseGeneration.Settings settings;
+                    try {
+                        settings = new ExerciseGeneration.Settings(
+                                Integer.parseInt(questions.getText().toString().trim()),
+                                minOptions + options.getProgress());
+                    } catch (IllegalArgumentException exception) {
+                        questions.requestFocus();
+                        questions.setError("Gib eine Anzahl von " + questionRange + " ein.");
                         return;
                     }
                     dialog.dismiss();
                     if (local) {
-                        startLocalExerciseGeneration(note, prompt);
+                        startLocalExerciseGeneration(note, settings);
                     } else {
-                        startExerciseGeneration(note, prompt);
+                        startExerciseGeneration(note, settings);
                     }
                 }));
         dialog.show();
     }
 
-    private void startExerciseGeneration(Note note, String prompt) {
+    private void startExerciseGeneration(Note note, ExerciseGeneration.Settings settings) {
         if (!canStartOperation()) {
             return;
         }
@@ -1028,8 +1067,9 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Lernstoff an Gemini übermitteln?")
-                .setMessage("Erkannter Text, Fach, Klassenstufe und dein Aufgabenwunsch "
-                        + "werden für die Übungserstellung an Google Gemini gesendet. "
+                .setMessage("Erkannter Text, Fach, Klassenstufe und die gewählten Anzahlen ("
+                        + settings.label() + ") werden für die Übungserstellung an Google Gemini "
+                        + "gesendet. "
                         + "Das Foto wird nicht übertragen.")
                 .setNegativeButton("Abbrechen", null)
                 .setPositiveButton("Aufgaben erstellen", (dialog, which) -> {
@@ -1039,8 +1079,8 @@ public final class MainActivity extends Activity {
                     executor.execute(() -> {
                         try {
                             List<QuizQuestion> result =
-                                    GeminiClient.generateExercises(note, prompt, apiKey);
-                            saveGeneratedExercises(note, prompt, result);
+                                    GeminiClient.generateExercises(note, settings, apiKey);
+                            saveGeneratedExercises(note, settings, result);
                         } catch (Exception exception) {
                             postToScreen(() -> {
                                 hideProgress();
@@ -1053,8 +1093,8 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
-    private void startLocalExerciseGeneration(Note note, String prompt) {
-        Runnable generate = () -> generateLocalExercises(note, prompt);
+    private void startLocalExerciseGeneration(Note note, ExerciseGeneration.Settings settings) {
+        Runnable generate = () -> generateLocalExercises(note, settings);
         checkLocalModel((status, error) -> {
             if (error != null) {
                 showLocalModelStatusError(error);
@@ -1074,15 +1114,15 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void generateLocalExercises(Note note, String prompt) {
+    private void generateLocalExercises(Note note, ExerciseGeneration.Settings settings) {
         progressDialog.setMessage("Übungsaufgaben werden lokal erstellt …");
-        QuestionExtraction.generateExercises(ExerciseGeneration.prompt(note, prompt), executor,
+        QuestionExtraction.generateExercises(note, settings, executor,
                 (result, error) -> {
                     try {
                         if (error != null) {
                             throw error;
                         }
-                        saveGeneratedExercises(note, prompt, result);
+                        saveGeneratedExercises(note, settings, result);
                     } catch (Exception exception) {
                         postToScreen(() -> {
                             hideProgress();
@@ -1093,10 +1133,11 @@ public final class MainActivity extends Activity {
                 });
     }
 
-    private void saveGeneratedExercises(Note note, String prompt, List<QuizQuestion> questions)
+    private void saveGeneratedExercises(Note note, ExerciseGeneration.Settings settings,
+                                        List<QuizQuestion> questions)
             throws Exception {
         note.addExerciseAndSave(new Note.Exercise(
-                prompt, questions, System.currentTimeMillis()), this::saveNotes);
+                settings.label(), questions, System.currentTimeMillis()), this::saveNotes);
         postToScreen(() -> {
             hideProgress();
             if (retainedQuizState.exerciseScreen == ExerciseScreen.LIST
@@ -1789,6 +1830,11 @@ public final class MainActivity extends Activity {
     }
 
     private void startExerciseRun(Note note, Note.Exercise exercise) {
+        QuizSession session = new QuizSession(exercise.quizQuestions);
+        if (!session.hasFreeTextQuestions()) {
+            openExerciseSession(note, session, "");
+            return;
+        }
         final String apiKey;
         try {
             apiKey = secureStorage.getApiKey();
@@ -1808,16 +1854,19 @@ public final class MainActivity extends Activity {
                         + "an Google Gemini gesendet. Die Zustimmung gilt nur für diesen Lauf.")
                 .setNegativeButton("Abbrechen", null)
                 .setPositiveButton("Zustimmen und starten", (dialog, which) -> {
-                    QuizSession session = new QuizSession(exercise.quizQuestions);
                     session.grantFreeTextConsent();
-                    synchronized (retainedQuizState) {
-                        retainedQuizState.noteId = note.id;
-                        retainedQuizState.session = session;
-                        retainedQuizState.draftResponse = "";
-                        retainedQuizState.exerciseScreen = ExerciseScreen.QUESTION;
-                    }
-                    showExerciseQuestion(note, session, apiKey, "");
+                    openExerciseSession(note, session, apiKey);
                 }).show();
+    }
+
+    private void openExerciseSession(Note note, QuizSession session, String apiKey) {
+        synchronized (retainedQuizState) {
+            retainedQuizState.noteId = note.id;
+            retainedQuizState.session = session;
+            retainedQuizState.draftResponse = "";
+            retainedQuizState.exerciseScreen = ExerciseScreen.QUESTION;
+        }
+        showExerciseQuestion(note, session, apiKey, "");
     }
 
     private void showExerciseQuestion(Note note, QuizSession session, String apiKey,
@@ -2009,14 +2058,14 @@ public final class MainActivity extends Activity {
         } else {
             final String apiKey;
             try {
-                apiKey = secureStorage.getApiKey();
+                apiKey = session.hasFreeTextQuestions() ? secureStorage.getApiKey() : "";
             } catch (Exception exception) {
                 showExerciseList(note);
                 showError("Der verschlüsselte API-Schlüssel konnte nicht gelesen werden. "
                         + usefulMessage(exception));
                 return;
             }
-            if (apiKey == null || apiKey.isEmpty()) {
+            if (session.hasFreeTextQuestions() && (apiKey == null || apiKey.isEmpty())) {
                 showExerciseList(note);
                 showError("Der Gemini-Schlüssel fehlt. Bitte richte ihn erneut ein.");
             } else if (screen == ExerciseScreen.QUESTION) {

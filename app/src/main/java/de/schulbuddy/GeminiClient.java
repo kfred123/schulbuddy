@@ -25,12 +25,14 @@ final class GeminiClient {
     private static final int MAX_RESPONSE_BYTES = 1_000_000;
     private static final int CONNECT_TIMEOUT_MS = 20_000;
     private static final int READ_TIMEOUT_MS = 60_000;
-    private static final int PHOTO_READ_TIMEOUT_MS = 120_000;
+    private static final int LONG_READ_TIMEOUT_MS = 120_000;
+    private static final int MIN_EXERCISE_OUTPUT_TOKENS = 4096;
+    private static final int OUTPUT_TOKENS_PER_EXERCISE_QUESTION = 384;
 
     static JSONObject analyze(byte[] image, String apiKey, String subject, String grade)
             throws IOException, JSONException {
         JSONObject response = sendRequest(imageRequest(analysisPrompt(subject, grade),
-                Base64.encodeToString(image, Base64.NO_WRAP)), apiKey, PHOTO_READ_TIMEOUT_MS);
+                Base64.encodeToString(image, Base64.NO_WRAP)), apiKey, LONG_READ_TIMEOUT_MS);
         return parseAnalysisResponse(getFirstText(response));
     }
 
@@ -65,7 +67,7 @@ final class GeminiClient {
         JSONObject request = photoTextRequest(
                 Base64.encodeToString(image, Base64.NO_WRAP), subject, grade);
         return parsePhotoTextResponse(getFirstText(
-                sendRequest(request, apiKey, PHOTO_READ_TIMEOUT_MS)));
+                sendRequest(request, apiKey, LONG_READ_TIMEOUT_MS)));
     }
 
     static JSONObject photoTextRequest(String encodedImage, String subject, String grade)
@@ -149,21 +151,30 @@ final class GeminiClient {
         }
     }
 
-    static List<QuizQuestion> generateExercises(Note note, String userPrompt, String apiKey)
+    static List<QuizQuestion> generateExercises(Note note, ExerciseGeneration.Settings settings,
+                                                String apiKey)
             throws IOException, JSONException {
+        int readTimeout = exerciseOutputTokens(settings) > MIN_EXERCISE_OUTPUT_TOKENS
+                ? LONG_READ_TIMEOUT_MS : READ_TIMEOUT_MS;
         return ExerciseGeneration.parse(getFirstText(
-                sendRequest(exerciseRequest(note, userPrompt), apiKey)));
+                sendRequest(exerciseRequest(note, settings), apiKey, readTimeout)), settings);
     }
 
-    static JSONObject exerciseRequest(Note note, String userPrompt) throws JSONException {
-        String prompt = ExerciseGeneration.prompt(note, userPrompt);
+    static JSONObject exerciseRequest(Note note, ExerciseGeneration.Settings settings)
+            throws JSONException {
+        String prompt = ExerciseGeneration.prompt(note, settings);
         return new JSONObject()
                 .put("contents", new JSONArray().put(new JSONObject()
                         .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))))
                 .put("generationConfig", new JSONObject()
                         .put("responseMimeType", "application/json")
                         .put("temperature", 0.5)
-                        .put("maxOutputTokens", 4096));
+                        .put("maxOutputTokens", exerciseOutputTokens(settings)));
+    }
+
+    private static int exerciseOutputTokens(ExerciseGeneration.Settings settings) {
+        return Math.max(MIN_EXERCISE_OUTPUT_TOKENS,
+                settings.questionCount * OUTPUT_TOKENS_PER_EXERCISE_QUESTION);
     }
 
     static QuizSession.Evaluation gradeFreeTextAnswer(QuizQuestion question, String studentAnswer,

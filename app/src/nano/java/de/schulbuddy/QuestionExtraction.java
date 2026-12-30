@@ -55,12 +55,11 @@ final class QuestionExtraction {
         }, callback::onComplete);
     }
 
-    static void generateExercises(String prompt, Executor executor,
+    static void generateExercises(Note note, ExerciseGeneration.Settings settings, Executor executor,
                                   ExerciseGeneration.Result callback) {
-        run(executor, model -> {
-            String response = await(model.generateContent(prompt)).getCandidates().get(0).getText();
-            return ExerciseGeneration.parse(response);
-        }, callback::onComplete);
+        run(executor, model -> ExerciseGeneration.generateLocally(note, settings,
+                prompt -> await(model.generateContent(prompt)).getCandidates().get(0).getText()),
+                callback::onComplete);
     }
 
     static void suggestCaption(String text, Executor executor,

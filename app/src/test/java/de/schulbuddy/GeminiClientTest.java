@@ -6,6 +6,7 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -26,9 +27,7 @@ public class GeminiClientTest {
 
     @Test
     public void analysisRejectsQuizWithoutBothQuestionTypes() throws Exception {
-        JSONObject analysis = validAnalysis();
-        JSONArray questions = analysis.getJSONArray("quizQuestions");
-        questions.put(0, freeTextQuestion("Welche Antwort passt als Freitext?"));
+        JSONObject analysis = validAnalysis().put("quizQuestions", exerciseQuestions(3, 2));
 
         assertThrows(IOException.class,
                 () -> GeminiClient.parseAnalysisResponse(analysis.toString()));
@@ -120,26 +119,87 @@ public class GeminiClientTest {
     }
 
     @Test
-    public void exerciseGenerationUsesPromptAndValidatesStructuredQuestions() throws Exception {
-        Note note = new Note("id", "Mathe", "5", 1L, "photo", "Lernstoff", "Kurz", "",
-                java.util.Collections.emptyList(), java.util.Collections.emptyList(),
-                Note.QUESTION_STATUS_NOT_RUN, "", java.util.Collections.emptyList());
-        JSONObject request = GeminiClient.exerciseRequest(note, "Brüche üben");
-        String prompt = request.getJSONArray("contents").getJSONObject(0)
-                .getJSONArray("parts").getJSONObject(0).getString("text");
-        assertTrue(prompt.contains("Brüche üben"));
-        assertTrue(prompt.contains("Lernstoff"));
-        assertEquals("application/json", request.getJSONObject("generationConfig")
-                .getString("responseMimeType"));
-        assertEquals(3, ExerciseGeneration.parse(validAnalysis().toString()).size());
-        assertEquals(3, ExerciseGeneration.parse("```json\n" + validAnalysis() + "\n```").size());
+    public void exerciseGenerationAcceptsExactMultipleChoiceCountsAtBothLimits() throws Exception {
+        for (int[] counts : new int[][]{{1, 2}, {30, 8}}) {
+            JSONObject response = new JSONObject()
+                    .put("quizQuestions", exerciseQuestions(counts[0], counts[1]));
+            List<QuizQuestion> questions = ExerciseGeneration.parse(
+                    "```json\n" + response + "\n```",
+                    new ExerciseGeneration.Settings(counts[0], counts[1]));
+            assertEquals(counts[0], questions.size());
+            for (QuizQuestion question : questions) {
+                assertEquals(QuizQuestion.Type.MULTIPLE_CHOICE, question.type);
+                assertEquals(counts[1], question.options.size());
+            }
+        }
+    }
 
-        assertThrows(IOException.class, () -> ExerciseGeneration.parse("kein JSON"));
-        assertThrows(IOException.class, () -> ExerciseGeneration.parse("{}"));
-        JSONObject invalid = validAnalysis();
-        invalid.getJSONArray("quizQuestions").getJSONObject(0).put("answer", "Fehlt");
-        assertThrows(IOException.class,
-                () -> ExerciseGeneration.parse(invalid.toString()));
+    @Test
+    public void exerciseSettingsRejectCountsOutsideTheDialogLimits() {
+        assertThrows(IllegalArgumentException.class, () -> new ExerciseGeneration.Settings(0, 4));
+        assertThrows(IllegalArgumentException.class, () -> new ExerciseGeneration.Settings(31, 4));
+        assertThrows(IllegalArgumentException.class, () -> new ExerciseGeneration.Settings(3, 1));
+        assertThrows(IllegalArgumentException.class, () -> new ExerciseGeneration.Settings(3, 9));
+    }
+
+    @Test
+    public void localExerciseGenerationCombinesBatchesAndPersistsTheOptionCountInEveryRequest()
+            throws Exception {
+        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(11, 8);
+        List<String> prompts = new ArrayList<>();
+
+        List<QuizQuestion> questions = ExerciseGeneration.generateLocally(exerciseNote(), settings,
+                prompt -> {
+                    prompts.add(prompt);
+                    return new JSONObject().put("quizQuestions",
+                            exerciseQuestions(prompts.size() == 3 ? 1 : 5, 8)).toString();
+                });
+
+        assertEquals(11, questions.size());
+        assertEquals(3, prompts.size());
+        assertTrue(prompts.get(0).contains("genau 5 altersgerechte Multiple-Choice-Fragen"));
+        assertTrue(prompts.get(1).contains("genau 5 altersgerechte Multiple-Choice-Fragen"));
+        assertTrue(prompts.get(2).contains("genau 1 altersgerechte Multiple-Choice-Frage "));
+        assertTrue(prompts.get(1).contains(questions.get(0).prompt));
+        for (String prompt : prompts) {
+            assertTrue(prompt.contains("genau 8 eindeutigen Antwortoptionen je Frage"));
+            assertTrue(prompt.contains("Erkannter Lernstoff"));
+        }
+    }
+
+    @Test
+    public void localExerciseGenerationFailsTheWholeRunWhenALaterBatchIsInvalid() {
+        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(11, 8);
+        List<String> prompts = new ArrayList<>();
+
+        assertThrows(IOException.class, () -> ExerciseGeneration.generateLocally(
+                exerciseNote(), settings, prompt -> {
+                    prompts.add(prompt);
+                    return new JSONObject().put("quizQuestions",
+                            exerciseQuestions(5, prompts.size() == 1 ? 8 : 7)).toString();
+                }));
+
+        assertEquals(2, prompts.size());
+    }
+
+    @Test
+    public void exerciseGenerationRejectsInvalidCountsAndQuestions() throws Exception {
+        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(4, 3);
+        assertThrows(IOException.class, () -> ExerciseGeneration.parse("kein JSON", settings));
+        assertThrows(IOException.class, () -> ExerciseGeneration.parse("{}", settings));
+        assertInvalidExercises(exerciseQuestions(3, 3), settings);
+        assertInvalidExercises(exerciseQuestions(5, 3), settings);
+        assertInvalidExercises(exerciseQuestions(4, 2), settings);
+        assertInvalidExercises(exerciseQuestions(4, 4), settings);
+        assertInvalidExercises(exerciseQuestions(4, 3).put(2, freeTextQuestion("Warum?")), settings);
+
+        JSONArray invalid = exerciseQuestions(4, 3);
+        invalid.getJSONObject(2).put("answer", "Fehlt");
+        assertInvalidExercises(invalid, settings);
+        invalid.getJSONObject(2).put("answer", "A").getJSONArray("options").put(1, " a ");
+        assertInvalidExercises(invalid, settings);
+        invalid.getJSONObject(2).getJSONArray("options").put(1, 42);
+        assertInvalidExercises(invalid, settings);
     }
 
     @Test
@@ -176,14 +236,37 @@ public class GeminiClientTest {
                 "{\"grade\":\"maybe\",\"feedback\":\"Unklar.\"}"));
     }
 
+    private static void assertInvalidExercises(JSONArray questions, ExerciseGeneration.Settings settings)
+            throws Exception {
+        String response = new JSONObject().put("quizQuestions", questions).toString();
+        assertThrows(IOException.class, () -> ExerciseGeneration.parse(response, settings));
+    }
+
+    private static JSONArray exerciseQuestions(int questionCount, int optionCount) throws Exception {
+        JSONArray questions = new JSONArray();
+        for (int i = 0; i < questionCount; i++) {
+            JSONArray options = new JSONArray();
+            for (int j = 0; j < optionCount; j++) {
+                options.put(String.valueOf((char) ('A' + j)));
+            }
+            questions.put(new JSONObject()
+                    .put("type", "multiple_choice")
+                    .put("prompt", "Welche Antwort passt zu Frage " + (i + 1) + "?")
+                    .put("options", options)
+                    .put("answer", "A")
+                    .put("explanation", "Der Text nennt A."));
+        }
+        return questions;
+    }
+
+    private static Note exerciseNote() {
+        return new Note("id", "Mathe", "5", 1L, "photo", "Erkannter Lernstoff", "", "",
+                new ArrayList<>(), new ArrayList<>(), Note.QUESTION_STATUS_NOT_RUN, "",
+                new ArrayList<>());
+    }
+
     private static JSONObject validAnalysis() throws Exception {
-        JSONArray questions = new JSONArray()
-                .put(new JSONObject()
-                        .put("type", "multiple_choice")
-                        .put("prompt", "Welche Antwort passt?")
-                        .put("options", new JSONArray().put("A").put("B"))
-                        .put("answer", "A")
-                        .put("explanation", "Der Text nennt A."))
+        JSONArray questions = exerciseQuestions(1, 2)
                 .put(freeTextQuestion("Nenne den Begriff."))
                 .put(freeTextQuestion("Was wird beschrieben?"));
         return new JSONObject()

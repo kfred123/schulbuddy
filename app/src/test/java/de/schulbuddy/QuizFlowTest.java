@@ -82,6 +82,39 @@ public class QuizFlowTest {
     }
 
     @Test
+    public void generatedMultipleChoiceGroupCanBeSavedAndCompletedWithoutConsent() throws Exception {
+        ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(30, 8);
+        JSONArray items = new JSONArray();
+        for (int i = 1; i <= settings.questionCount; i++) {
+            items.put(new JSONObject()
+                    .put("type", "multiple_choice")
+                    .put("prompt", "Frage " + i)
+                    .put("options", new JSONArray(Arrays.asList(
+                            "Ja", "Nein", "A", "B", "C", "D", "E", "F")))
+                    .put("answer", "Ja")
+                    .put("explanation", "Erklärung"));
+        }
+        JSONObject response = new JSONObject().put("quizQuestions", items);
+        Note note = new Note("id", "Mathe", "5", 1L, "photo", "Text", "", "",
+                new ArrayList<>(), Collections.emptyList(), Note.QUESTION_STATUS_NOT_RUN, "",
+                Collections.emptyList());
+        Note.Exercise group = new Note.Exercise(settings.label(),
+                ExerciseGeneration.parse(response.toString(), settings), 2L);
+        note.addExerciseAndSave(group, () -> { });
+
+        Note.Exercise stored = Note.fromJson(note.toJson()).exercises.get(0);
+        assertEquals("30 Fragen · 8 Optionen je Frage", stored.prompt);
+        QuizSession session = new QuizSession(stored.quizQuestions);
+        assertFalse(session.hasFreeTextQuestions());
+        for (int i = 0; i < 30; i++) {
+            assertEquals(8, session.currentQuestion().options.size());
+            assertEquals(QuizSession.Grade.CORRECT, session.answerMultipleChoice("Ja").grade);
+            session.advance();
+        }
+        assertTrue(session.isComplete());
+    }
+
+    @Test
     public void savedExerciseRunsAreIndependentOfAnalysisQuizAndRetryFailures() throws Exception {
         QuizQuestion choice = new QuizQuestion(QuizQuestion.Type.MULTIPLE_CHOICE, "Frage?",
                 Arrays.asList("Ja", "Nein"), "Ja", "Erklärung");
@@ -96,6 +129,7 @@ public class QuizFlowTest {
         QuizSession exercise = new QuizSession(restored.exercises.get(0).quizQuestions);
         QuizSession analysis = new QuizSession(restored.quizQuestions);
 
+        assertTrue(exercise.hasFreeTextQuestions());
         assertThrows(IllegalArgumentException.class, () -> exercise.answerMultipleChoice(""));
         assertEquals(QuizSession.Grade.INCORRECT, exercise.answerMultipleChoice("Nein").grade);
         exercise.advance();
