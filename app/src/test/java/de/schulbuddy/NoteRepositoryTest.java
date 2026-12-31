@@ -6,8 +6,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -51,10 +53,36 @@ public class NoteRepositoryTest {
     }
 
     @Test
+    public void consecutiveAppendsUseLatestRevisionAndRemainRecoverableAfterRestart()
+            throws Exception {
+        MemoryStorage storage = new MemoryStorage();
+        NoteRepository repository = new NoteRepository(storage);
+        Note initial = repository.add(note(), null);
+        NoteRepository.Revision first = new NoteRepository.Revision(repository.requireNote(initial.id));
+        WorksheetAnalyses.commitAppend(repository, initial.id, first, "first", "Seite zwei", false);
+        assertThrows(NoteRepository.StaleNote.class, () -> WorksheetAnalyses.commitAppend(
+                repository, initial.id, first, "unsaved", "Veraltete Seite", false));
+        NoteRepository.Revision second = new NoteRepository.Revision(repository.requireNote(initial.id));
+        WorksheetAnalyses.commitAppend(repository, initial.id, second, "second", "Seite drei", true);
+
+        Note restored = new NoteRepository(storage).requireNote(initial.id);
+        AnalysisQueue.Task firstTask = new AnalysisQueue.Task("first", initial.id,
+                AnalysisQueue.Kind.APPEND, AnalysisQueue.Status.INTERRUPTED, "");
+        AnalysisQueue.Task unsavedTask = new AnalysisQueue.Task("unsaved", initial.id,
+                AnalysisQueue.Kind.APPEND, AnalysisQueue.Status.FAILED, "");
+        assertTrue(WorksheetAnalyses.hasSavedAppend(firstTask, restored));
+        assertFalse(WorksheetAnalyses.hasSavedAppend(unsavedTask, restored));
+        assertEquals(3, restored.imageFiles.size());
+        assertEquals("Ursprünglicher Text\n\nSeite zwei\n\nSeite drei", restored.recognizedText);
+        assertEquals("second", restored.completedAnalysisId);
+    }
+
+    @Test
     public void exerciseResultCreatesOneGroupOnlyAfterValidation() throws Exception {
         MemoryStorage storage = new MemoryStorage();
         NoteRepository repository = new NoteRepository(storage);
         Note note = repository.add(note(), null);
+        List<Note> beforeGeneration = repository.snapshot();
         NoteRepository.Revision revision = new NoteRepository.Revision(note);
         ExerciseGeneration.Settings settings = new ExerciseGeneration.Settings(1, 2);
         QuizQuestion question = new QuizQuestion(QuizQuestion.Type.MULTIPLE_CHOICE, "Was entsteht?",
@@ -69,6 +97,8 @@ public class NoteRepositoryTest {
         Note saved = new NoteRepository(storage).load().get(0);
         assertEquals(1, saved.exercises.size());
         assertEquals("valid", saved.completedAnalysisId);
+        assertTrue(NoteRepository.findNote(beforeGeneration, note.id).exercises.isEmpty());
+        assertEquals(1, NoteRepository.findNote(repository.snapshot(), note.id).exercises.size());
     }
 
     private static Note note() {

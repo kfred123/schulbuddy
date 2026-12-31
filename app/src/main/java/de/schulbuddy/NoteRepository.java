@@ -96,10 +96,23 @@ final class NoteRepository {
     }
 
     synchronized void requireCurrent(String id, Revision expected) throws Exception {
-        List<Note> current = load();
-        if (!expected.matches(current.get(findIndex(current, id)))) {
+        if (!expected.matches(requireNote(id))) {
             throw new StaleNote("Der Hefteintrag wurde inzwischen geändert.");
         }
+    }
+
+    synchronized Note requireNote(String id) throws Exception {
+        List<Note> current = load();
+        return current.get(findIndex(current, id));
+    }
+
+    static Note findNote(List<Note> snapshot, String id) {
+        for (Note note : snapshot) {
+            if (note.id.equals(id)) {
+                return note;
+            }
+        }
+        return null;
     }
 
     private static int findIndex(List<Note> entries, String id) {

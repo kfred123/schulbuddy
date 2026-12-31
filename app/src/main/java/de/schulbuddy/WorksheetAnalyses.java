@@ -29,25 +29,25 @@ final class WorksheetAnalyses {
         this.diagnostics = diagnostics;
     }
 
-    void submitPhoto(PhotoInput photo, String subject, String grade, Note target, String apiKey) {
+    void submitPhoto(QueuedPhoto photo, String subject, String grade, String targetId, String apiKey) {
         String id = UUID.randomUUID().toString();
-        String noteId = target == null ? UUID.randomUUID().toString() : target.id;
-        queue.submit(id, noteId, target == null ? AnalysisQueue.Kind.IMPORT : AnalysisQueue.Kind.APPEND,
+        String noteId = targetId == null ? UUID.randomUUID().toString() : targetId;
+        queue.submit(id, noteId, targetId == null ? AnalysisQueue.Kind.IMPORT : AnalysisQueue.Kind.APPEND,
                 new AnalysisQueue.Work() {
                     @Override
                     public void start(Executor callbacks, AnalysisQueue.Completion done) {
                         byte[] image;
-                        try (PhotoInput input = photo) {
+                        try (QueuedPhoto input = photo) {
                             image = input.read();
                         } catch (Exception failure) {
                             done.finish(message(failure));
                             return;
                         }
                         try {
-                            if (target == null) {
+                            if (targetId == null) {
                                 importPhoto(id, noteId, image, subject, grade, apiKey, callbacks, done);
                             } else {
-                                appendPhoto(id, image, target, apiKey, callbacks, done);
+                                appendPhoto(id, image, targetId, apiKey, callbacks, done);
                             }
                         } catch (Exception failure) {
                             photoFailure(apiKey, "Fotoanalyse fehlgeschlagen", failure, done);
@@ -97,27 +97,42 @@ final class WorksheetAnalyses {
         afterPhoto(job, note, key == null, callbacks, done);
     }
 
-    private void appendPhoto(String job, byte[] image, Note input, String key, Executor callbacks,
+    private void appendPhoto(String job, byte[] image, String noteId, String key, Executor callbacks,
                              AnalysisQueue.Completion done) throws Exception {
+        Note input = notes.requireNote(noteId);
         NoteRepository.Revision revision = new NoteRepository.Revision(input);
-        notes.requireCurrent(input.id, revision);
         if (key != null) {
             diagnostics.recordEvent("Gemini-Fotoanalyse gestartet (Foto hinzufügen)");
         }
         String text = requireText(key == null ? LocalOcr.recognize(image)
                 : GeminiClient.recognizePhotoText(image, key, input.subject, input.grade));
         boolean localModel = QuestionExtraction.supportsLocalModel();
-        File path = imagePath(UUID.randomUUID() + ".enc");
+        File path = imagePath(appendImageFile(job));
         new EncryptedFile(path, storage).write(image);
         Note saved;
         try {
-            saved = notes.update(input.id, revision, localModel ? null : job,
-                    target -> target.appendPhotoAndSave(path.getName(), text, () -> {}));
+            saved = commitAppend(notes, noteId, revision, job, text, !localModel);
         } catch (Exception failure) {
             cleanup(path, failure);
             throw failure;
         }
         afterPhoto(job, saved, true, callbacks, done);
+    }
+
+    static Note commitAppend(NoteRepository notes, String noteId, NoteRepository.Revision revision,
+                             String job, String text, boolean analysisComplete) throws Exception {
+        return notes.update(noteId, revision, analysisComplete ? job : null,
+                target -> target.appendPhotoAndSave(appendImageFile(job), text, () -> {}));
+    }
+
+    private static String appendImageFile(String taskId) {
+        // The photo reference and OCR text are committed together in the note.
+        return taskId + ".enc";
+    }
+
+    static boolean hasSavedAppend(AnalysisQueue.Task task, Note note) {
+        return task.kind == AnalysisQueue.Kind.APPEND && note != null
+                && note.id.equals(task.noteId) && note.imageFiles.contains(appendImageFile(task.id));
     }
 
     void reread(Note input, String key) {
@@ -148,21 +163,27 @@ final class WorksheetAnalyses {
         });
     }
 
-    void extractAfterDownload(Note input) {
+    void retryLocalAnalysis(String noteId, boolean regenerateCaption, boolean downloadApproved) {
         String job = UUID.randomUUID().toString();
-        queue.submit(job, input.id, AnalysisQueue.Kind.EXTRACT, (callbacks, done) -> {
-            notes.requireCurrent(input.id, new NoteRepository.Revision(input));
+        AnalysisQueue.Kind kind = regenerateCaption ? AnalysisQueue.Kind.EXTRACT_WITH_CAPTION
+                : AnalysisQueue.Kind.EXTRACT;
+        queue.submit(job, noteId, kind, (callbacks, done) -> {
+            Note input = notes.requireNote(noteId);
             QuestionExtraction.checkStatus(callbacks, (status, error) -> {
                 if (error != null) {
                     done.finish(message(error));
                 } else if (status == QuestionModelStatus.AVAILABLE) {
-                    extract(job, input, input.summary.isEmpty(), callbacks, done);
+                    extract(job, input, regenerateCaption, callbacks, done);
                 } else if (status == QuestionModelStatus.DOWNLOADABLE) {
+                    if (!downloadApproved) {
+                        done.finish(MODEL_DOWNLOAD_NEEDED);
+                        return;
+                    }
                     QuestionExtraction.download(callbacks, failure -> {
                         if (failure != null) {
                             done.finish(message(failure));
                         } else {
-                            extract(job, input, input.summary.isEmpty(), callbacks, done);
+                            extract(job, input, regenerateCaption, callbacks, done);
                         }
                     });
                 } else {

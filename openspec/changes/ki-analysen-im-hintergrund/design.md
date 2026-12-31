@@ -22,6 +22,7 @@
 - **Ergebnis liegt vor, ein Folgeschritt schlägt fehl** → Bestehende Teilergebnisse wie erfolgreich gespeicherte OCR erhalten; den konkreten Modell- oder Fehlerstatus in der Auftragsliste ausweisen und den Auftrag nicht als vollständig erfolgreich markieren.
 - **Ziel wird während der Ausführung bearbeitet oder gelöscht** → Alle Speicherpfade, auch Bearbeiten und Löschen, mit dem Ergebnis-Commit koordinieren; vor Cloud-Ausführung prüfen, ob die freigegebenen Eingaben noch gelten. Späte Ergebnisse verwerfen und gestaffelte Importdateien freigeben.
 - **Lokaler Fotoimport schlägt fehl** → Das Foto nicht für einen späteren Versuch behalten. Die Liste bietet eine erneute Bildauswahl an; Gemini bleibt eine separate, ausdrücklich zu bestätigende Auswahl.
+- **Foto ist schon gespeichert, lokale Folgeanalyse scheitert** → Die verschlüsselte Fotoreferenz identifiziert den ursprünglichen Auftrag. Eine manuell gestartete Folgeanalyse arbeitet mit dem gespeicherten Text und übernimmt die Entscheidung zur Bezeichnung, ohne das Foto erneut anzuhängen.
 - **Android beendet den Prozess zwischen zwei Speicherschritten** → Auftrags- und Ergebnis-ID beim Laden abgleichen, offene Aufträge als unterbrochen ausweisen und keine Cloud-Einwilligung für einen späteren Aufruf wiederverwenden.
 
 ## Migration Plan

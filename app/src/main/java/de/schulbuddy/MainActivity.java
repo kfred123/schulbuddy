@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private NoteRepository noteRepository;
     private WorksheetAnalyses worksheets;
+    private QueuedPhoto.Sources photoSources;
     private AnalysisQueue analyses;
     private final Runnable analysisObserver = this::refreshAnalysisViews;
     private List<Note> visibleNotes;
@@ -105,6 +106,7 @@ public final class MainActivity extends Activity {
         secureStorage = new SecureStorage(this);
         noteRepository = ((SchulbuddyApplication) getApplication()).notes();
         worksheets = ((SchulbuddyApplication) getApplication()).worksheets();
+        photoSources = ((SchulbuddyApplication) getApplication()).photoSources();
         analyses = ((SchulbuddyApplication) getApplication()).analyses();
         buildScreen();
         restorePendingCameraPhoto(savedInstanceState);
@@ -176,6 +178,7 @@ public final class MainActivity extends Activity {
         for (File file : files) {
             if ((cameraResultPending && pendingCameraPhotoFile != null
                     && file.getName().equals(pendingCameraPhotoFile.getName()))
+                    || photoSources.ownsCameraFile(file)
                     || !file.isFile()
                     || !file.getName().startsWith("capture-")
                     || !file.getName().endsWith(".jpg")) {
@@ -468,10 +471,7 @@ public final class MainActivity extends Activity {
                 renderNotes();
                 scroll.post(() -> scroll.scrollTo(0, y));
             } else if (retainedQuizState.exerciseScreen == ExerciseScreen.LIST) {
-                Note note = findNote(retainedQuizState.noteId);
-                if (note != null) {
-                    renderExerciseList(note);
-                }
+                renderExerciseList(retainedQuizState.noteId);
             }
         }
         if (analysisRows != null) {
@@ -535,9 +535,10 @@ public final class MainActivity extends Activity {
             }
             if (task.status == AnalysisQueue.Status.FAILED
                     || task.status == AnalysisQueue.Status.INTERRUPTED) {
+                boolean savedAppend = WorksheetAnalyses.hasSavedAppend(task, note);
                 if ((task.kind == AnalysisQueue.Kind.IMPORT && note == null)
                         || (task.kind == AnalysisQueue.Kind.APPEND && note != null
-                        && !WorksheetAnalyses.MODEL_DOWNLOAD_NEEDED.equals(task.detail))) {
+                        && !savedAppend)) {
                     Button retry = button("Foto erneut auswählen", BACKGROUND, BLUE);
                     retry.setOnClickListener(view -> {
                         analysisDialog.dismiss();
@@ -549,12 +550,24 @@ public final class MainActivity extends Activity {
                     });
                     row.addView(retry);
                 }
-                if (note != null && task.kind != AnalysisQueue.Kind.EXERCISES
-                        && WorksheetAnalyses.MODEL_DOWNLOAD_NEEDED.equals(task.detail)) {
-                    Button model = button("Lokale KI laden", BACKGROUND, BLUE);
-                    model.setOnClickListener(view -> confirmLocalModelDownload(
-                            () -> worksheets.extractAfterDownload(note)));
-                    row.addView(model);
+                boolean downloadNeeded = WorksheetAnalyses.MODEL_DOWNLOAD_NEEDED.equals(task.detail);
+                boolean regenerateCaption = savedAppend
+                        || task.kind == AnalysisQueue.Kind.EXTRACT_WITH_CAPTION;
+                if (note != null && (regenerateCaption || task.kind == AnalysisQueue.Kind.EXTRACT
+                        || (task.kind == AnalysisQueue.Kind.IMPORT && downloadNeeded))) {
+                    boolean caption = regenerateCaption || (task.kind == AnalysisQueue.Kind.IMPORT
+                            && note.summary.isEmpty());
+                    Button retry = button(downloadNeeded ? "Lokale KI laden"
+                            : "Lokale Analyse erneut starten", BACKGROUND, BLUE);
+                    retry.setOnClickListener(view -> {
+                        if (downloadNeeded) {
+                            confirmLocalModelDownload(() ->
+                                    worksheets.retryLocalAnalysis(note.id, caption, true));
+                        } else {
+                            worksheets.retryLocalAnalysis(note.id, caption, false);
+                        }
+                    });
+                    row.addView(retry);
                 }
                 Button diagnose = button("Diagnose anzeigen", BACKGROUND, BLUE);
                 diagnose.setOnClickListener(view -> showLogDialog(diagnostics.snapshot()));
@@ -627,6 +640,7 @@ public final class MainActivity extends Activity {
             case APPEND: return "Weiteres Foto";
             case REREAD: return "Texterkennung";
             case EXTRACT: return "Fragenextraktion";
+            case EXTRACT_WITH_CAPTION: return "Lokale Folgeanalyse";
             case EXERCISES: return "Übungserstellung";
             default: throw new AssertionError(kind);
         }
@@ -853,8 +867,14 @@ public final class MainActivity extends Activity {
                 toast("Bitte zuerst in Gemini einen API-Schlüssel hinterlegen.");
                 return;
             }
-            PhotoInput input = PhotoInput.open(getContentResolver(), uri);
-            worksheets.submitPhoto(input, subject, grade, target, apiKey);
+            File cameraFile = uri.equals(pendingCameraPhotoUri) ? pendingCameraPhotoFile : null;
+            QueuedPhoto input = photoSources.retain(uri, cameraFile);
+            if (cameraFile != null) {
+                pendingCameraPhotoFile = null;
+                pendingCameraPhotoUri = null;
+                cameraResultPending = false;
+            }
+            worksheets.submitPhoto(input, subject, grade, target == null ? null : target.id, apiKey);
         } catch (Exception exception) {
             showError("Das Foto konnte nicht vorbereitet werden. " + usefulMessage(exception));
         } finally {
@@ -1240,7 +1260,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (returnsToList) {
-            renderExerciseList(note);
+            renderExerciseList(note.id);
         }
         if (screen == QuizScreen.GRADING) {
             showProgress("Antwort wird bewertet …");
@@ -1756,12 +1776,7 @@ public final class MainActivity extends Activity {
     }
 
     private Note findNote(String id) {
-        for (Note note : noteRepository.snapshot()) {
-            if (note.id.equals(id)) {
-                return note;
-            }
-        }
-        return null;
+        return NoteRepository.findNote(noteRepository.snapshot(), id);
     }
 
     private LinearLayout exercisePage(String title, Runnable back) {
@@ -1791,11 +1806,19 @@ public final class MainActivity extends Activity {
             retainedQuizState.noteId = note.id;
             retainedQuizState.exerciseScreen = ExerciseScreen.LIST;
         }
-        renderExerciseList(note);
+        renderExerciseList(note.id);
     }
 
-    private void renderExerciseList(Note note) {
-        visibleNotes = noteRepository.snapshot();
+    private void renderExerciseList(String noteId) {
+        List<Note> snapshot = noteRepository.snapshot();
+        Note note = NoteRepository.findNote(snapshot, noteId);
+        if (note == null) {
+            clearRetainedQuiz();
+            buildScreen();
+            renderNotes();
+            return;
+        }
+        visibleNotes = snapshot;
         LinearLayout page = exercisePage("Übungsgruppen · " + note.subject, () -> {
             clearRetainedQuiz();
             buildScreen();

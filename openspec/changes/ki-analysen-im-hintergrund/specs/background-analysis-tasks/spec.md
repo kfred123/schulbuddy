@@ -63,6 +63,11 @@ Schulbuddy MUST einen Auftrag erst nach Speichern seiner vorgesehenen Ergebnisse
 - **THEN** zeigt die Liste den zutreffenden Abschlussstatus, ohne alte oder fremde Ergebnisse als neue auszugeben
 - **AND** bereits gültig gespeicherter OCR-Text bleibt nutzbar; bei einem fehlgeschlagenen Erstimport bleibt das nicht gespeicherte Foto nicht erhalten und die Liste bietet eine erneute Bildauswahl an
 
+#### Scenario: Foto bereits gespeichert, Folgeanalyse nicht abgeschlossen
+- **WHEN** ein Auftrag ein weiteres Foto und dessen Text gespeichert hat, die lokale Folgeanalyse aber fehlschlägt oder unterbrochen wird
+- **THEN** bietet die Liste nur die erneute lokale Folgeanalyse an und verlangt keine erneute Fotoauswahl
+- **AND** die Folgeanalyse aktualisiert auch die automatisch vergebene Bezeichnung, falls sie nicht manuell bearbeitet wurde
+
 ### Requirement: Gemini-Antwort-Timeout für Hintergrundaufträge
 Schulbuddy MUST für Gemini-Fotoanalyse, Gemini-Texterkennung und Gemini-Übungserstellung unabhängig von der Fragenzahl ein Antwort-Timeout von fünf Minuten verwenden. Bei einer Zeitüberschreitung MUST der Auftrag als fehlgeschlagen erkennbar sein. Verbindungs-Timeout und separate Freitextbewertung bleiben unverändert.
 

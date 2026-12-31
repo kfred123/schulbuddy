@@ -12,12 +12,15 @@ public final class SchulbuddyApplication extends Application {
     private NoteRepository notes;
     private WorksheetAnalyses worksheets;
     private AppDiagnostics diagnostics;
+    private QueuedPhoto.Sources photoSources;
 
     @Override
     public void onCreate() {
         super.onCreate();
         Handler main = new Handler(Looper.getMainLooper());
         SecureStorage storage = new SecureStorage(this);
+        photoSources = new QueuedPhoto.Sources(getContentResolver());
+        photoSources.releasePreviousProcessGrants();
         EncryptedFile journal = new EncryptedFile(
                 new File(getNoBackupFilesDir(), "analyses.enc"), storage);
         notes = new NoteRepository(new EncryptedFile(new File(getFilesDir(), "notes.enc"), storage));
@@ -39,6 +42,10 @@ public final class SchulbuddyApplication extends Application {
 
     WorksheetAnalyses worksheets() {
         return worksheets;
+    }
+
+    QueuedPhoto.Sources photoSources() {
+        return photoSources;
     }
 
     AppDiagnostics diagnostics() {

@@ -11,7 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 
 final class AnalysisQueue {
-    enum Kind { IMPORT, APPEND, REREAD, EXTRACT, EXERCISES }
+    enum Kind { IMPORT, APPEND, REREAD, EXTRACT, EXTRACT_WITH_CAPTION, EXERCISES }
 
     enum Status {
         WAITING, RUNNING, SUCCEEDED, FAILED, INTERRUPTED;

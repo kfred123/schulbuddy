@@ -20,7 +20,6 @@ final class PhotoInput implements AutoCloseable {
     static PhotoInput open(ContentResolver resolver, Uri uri) throws Exception {
         PhotoInput photo = new PhotoInput();
         try {
-            // Hold the original streams so rebuilding the Activity cannot invalidate the source.
             for (int i = 0; i < 3; i++) {
                 InputStream stream = resolver.openInputStream(uri);
                 if (stream == null) {
