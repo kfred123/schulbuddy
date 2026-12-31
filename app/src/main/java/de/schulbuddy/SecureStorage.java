@@ -81,7 +81,7 @@ final class SecureStorage {
         return cipher.doFinal(ciphertext);
     }
 
-    private static SecretKey getOrCreateKey(String alias) throws Exception {
+    private static synchronized SecretKey getOrCreateKey(String alias) throws Exception {
         KeyStore keyStore = KeyStore.getInstance(KEYSTORE);
         keyStore.load(null);
         if (keyStore.containsAlias(alias)) {

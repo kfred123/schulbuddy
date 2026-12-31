@@ -25,14 +25,14 @@ final class GeminiClient {
     private static final int MAX_RESPONSE_BYTES = 1_000_000;
     private static final int CONNECT_TIMEOUT_MS = 20_000;
     private static final int READ_TIMEOUT_MS = 60_000;
-    private static final int LONG_READ_TIMEOUT_MS = 120_000;
+    private static final int ANALYSIS_READ_TIMEOUT_MS = 300_000;
     private static final int MIN_EXERCISE_OUTPUT_TOKENS = 4096;
     private static final int OUTPUT_TOKENS_PER_EXERCISE_QUESTION = 384;
 
     static JSONObject analyze(byte[] image, String apiKey, String subject, String grade)
             throws IOException, JSONException {
         JSONObject response = sendRequest(imageRequest(analysisPrompt(subject, grade),
-                Base64.encodeToString(image, Base64.NO_WRAP)), apiKey, LONG_READ_TIMEOUT_MS);
+                Base64.encodeToString(image, Base64.NO_WRAP)), apiKey, true);
         return parseAnalysisResponse(getFirstText(response));
     }
 
@@ -67,7 +67,7 @@ final class GeminiClient {
         JSONObject request = photoTextRequest(
                 Base64.encodeToString(image, Base64.NO_WRAP), subject, grade);
         return parsePhotoTextResponse(getFirstText(
-                sendRequest(request, apiKey, LONG_READ_TIMEOUT_MS)));
+                sendRequest(request, apiKey, true)));
     }
 
     static JSONObject photoTextRequest(String encodedImage, String subject, String grade)
@@ -154,10 +154,9 @@ final class GeminiClient {
     static List<QuizQuestion> generateExercises(Note note, ExerciseGeneration.Settings settings,
                                                 String apiKey)
             throws IOException, JSONException {
-        int readTimeout = exerciseOutputTokens(settings) > MIN_EXERCISE_OUTPUT_TOKENS
-                ? LONG_READ_TIMEOUT_MS : READ_TIMEOUT_MS;
         return ExerciseGeneration.parse(getFirstText(
-                sendRequest(exerciseRequest(note, settings), apiKey, readTimeout)), settings);
+                sendRequest(exerciseRequest(note, settings), apiKey, true)),
+                settings);
     }
 
     static JSONObject exerciseRequest(Note note, ExerciseGeneration.Settings settings)
@@ -233,16 +232,20 @@ final class GeminiClient {
 
     private static JSONObject sendRequest(JSONObject body, String apiKey)
             throws IOException, JSONException {
-        return sendRequest(body, apiKey, READ_TIMEOUT_MS);
+        return sendRequest(body, apiKey, false);
     }
 
-    private static JSONObject sendRequest(JSONObject body, String apiKey, int readTimeoutMs)
+    static void configureTimeouts(HttpsURLConnection connection, boolean backgroundAnalysis) {
+        connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+        connection.setReadTimeout(backgroundAnalysis ? ANALYSIS_READ_TIMEOUT_MS : READ_TIMEOUT_MS);
+    }
+
+    private static JSONObject sendRequest(JSONObject body, String apiKey, boolean backgroundAnalysis)
             throws IOException, JSONException {
         URL url = new URL(ENDPOINT);
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
         connection.setRequestMethod("POST");
-        connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        connection.setReadTimeout(readTimeoutMs);
+        configureTimeouts(connection, backgroundAnalysis);
         connection.setInstanceFollowRedirects(false);
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
